@@ -30,7 +30,13 @@ const ROUTES = {
     const user = await requireUser(request, env, deps)
     const database = db(env)
     await reconcileStaleJobs(database, user.id, deps.now)
-    return json({ ok: true, email: user.email, credits: await balance(database, user.id) })
+    // id is shown in the app as a support number (beta grants, refunds); it grants nothing.
+    return json({
+      ok: true,
+      id: user.id,
+      email: user.email,
+      credits: await balance(database, user.id)
+    })
   },
   'POST /v1/reports': (request, env, deps) => createReport(request, env, deps),
   'POST /v1/credits/checkout': (request, env, deps) => createCheckout(request, env, deps),

@@ -252,5 +252,6 @@ export default {
     '로그인 없이 바로 충전하고 쓸 수 있어요. 다른 PC에서 이메일을 연결해 둔 계정이 있다면 불러올 수 있어요.',
   'pro.link': '이메일 연결 (선택)',
   'pro.recover': '이메일로 계정 불러오기',
-  'pro.linked': '{v} 연결됨'
+  'pro.linked': '{v} 연결됨',
+  'pro.accountId': '계정 번호(문의용): {v}'
 }

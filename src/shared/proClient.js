@@ -138,6 +138,7 @@ export function createProClient({ fetchImpl, origin = DEFAULT_API_ORIGIN, getTok
     async me() {
       const data = await call('GET', '/v1/me', { auth: true })
       return {
+        id: typeof data.id === 'string' ? data.id : null,
         email: typeof data.email === 'string' ? data.email : null,
         credits: {
           available: Math.max(0, Number(data.credits?.available) || 0),

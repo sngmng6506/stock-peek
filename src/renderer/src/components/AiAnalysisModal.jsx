@@ -127,18 +127,25 @@ export default function AiAnalysisModal({ onClose }) {
     if (!preview) return
     setStatus('generating')
     return run(async () => {
-      const result = await window.api.createAiReport({
-        selectedKeys: activeSelected,
-        includeHoldings,
-        includeHistory,
-        includeThesis,
-        lookbackDays: 90,
-        ...(includeThesis ? { thesisDraft: thesis } : {})
-      })
-      setReports(result.reports)
-      setPreview(null)
-      setStatus('generated')
-      setPro(await window.api.getProStatus())
+      try {
+        const result = await window.api.createAiReport({
+          selectedKeys: activeSelected,
+          includeHoldings,
+          includeHistory,
+          includeThesis,
+          lookbackDays: 90,
+          ...(includeThesis ? { thesisDraft: thesis } : {})
+        })
+        setReports(result.reports)
+        setPreview(null)
+        setStatus('generated')
+      } finally {
+        // Balance (and a newly created account) changes on success and on refusal.
+        window.api
+          .getProStatus()
+          .then(setPro)
+          .catch(() => {})
+      }
     })
   }
 
@@ -171,7 +178,9 @@ export default function AiAnalysisModal({ onClose }) {
   const credits = pro.account?.credits?.available ?? 0
   // Reports cover a subset of markets; unsupported stocks are never sent.
   const activeSelected = selected.filter((key) => supported(key.split(':')[0]))
-  const canGenerate = pro.available && pro.reports && !!pro.account && credits > 0
+  // Without an account yet, generating is the first paid action: it creates the device
+  // account (a closed beta without payments needs that account to receive credits).
+  const canGenerate = pro.available && pro.reports && (!pro.account || credits > 0)
 
   return (
     <div
@@ -341,7 +350,7 @@ export default function AiAnalysisModal({ onClose }) {
                 </button>
               </div>
             )}
-            {pro.available && !canGenerate && (
+            {pro.available && pro.account && !canGenerate && (
               <p className="ai-hint">{t(pro.reports ? 'ai.noCredits' : 'ai.reportsPaused')}</p>
             )}
           </section>

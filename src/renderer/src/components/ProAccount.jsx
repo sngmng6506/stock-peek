@@ -72,6 +72,9 @@ export default function ProAccount({ pro, onChange, busy, setBusy }) {
           </button>
         )}
       </div>
+      {account?.id && (
+        <p className="ai-hint ai-muted ai-select">{t('pro.accountId', { v: account.id })}</p>
+      )}
 
       {account?.email ? (
         <p className="ai-hint">

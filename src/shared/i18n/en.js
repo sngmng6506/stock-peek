@@ -252,5 +252,6 @@ export default {
     'No sign-in needed: top up and use it right away. If you linked an e-mail on another PC, you can bring that account here.',
   'pro.link': 'Link e-mail (optional)',
   'pro.recover': 'Restore account by e-mail',
-  'pro.linked': 'Linked to {v}'
+  'pro.linked': 'Linked to {v}',
+  'pro.accountId': 'Account number (for support): {v}'
 }
