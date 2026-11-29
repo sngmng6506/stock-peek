@@ -1,0 +1,131 @@
+name: Pro live smoke
+
+# 운영 Worker의 Pro API를 실제로 호출해 확인한다. 기본은 비과금:
+#   /v1/config → 기기 계정 생성 → 잔액 0 → 리포트 요청이 402로 거부(모델 호출 없음)
+# billable=true(수동 실행)일 때만 ADMIN_TOKEN Secret으로 1회 지급 후 실제 SEC 공시 + Sonnet 리포트 1건 생성,
+# 같은 Idempotency-Key 재요청이 재차감 없이 재전송되는지 확인한다. 생성 비용이 실제로 발생한다.
+# 테스트 계정은 D1 users에 남는다(이메일 없음).
+on:
+  # push: registers the workflow from this branch and runs the non-billable checks once.
+  push:
+    branches: [feat/p6-pro-auth-credits]
+    paths: ['.github/workflows/pro-live-smoke.yml']
+  workflow_dispatch:
+    inputs:
+      billable:
+        description: '실제 리포트 1건 생성 (OpenRouter 비용 발생, ADMIN_TOKEN Secret 필요)'
+        type: boolean
+        default: false
+      symbol:
+        description: '미국 종목 (billable일 때)'
+        default: 'NVDA'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pro-live-smoke
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Live Pro API checks
+        env:
+          BASE: https://stockpeek-proxy.sngmng.workers.dev
+          BILLABLE: ${{ inputs.billable && 'true' || 'false' }}
+          SYMBOL: ${{ inputs.symbol || 'NVDA' }}
+          ADMIN_TOKEN: ${{ inputs.billable && secrets.ADMIN_TOKEN || '' }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { normalizeAnalysisResult } from './src/shared/reportClient.js'
+          const { BASE, BILLABLE, SYMBOL, ADMIN_TOKEN } = process.env
+          let failed = 0
+          const ok = (name, cond, detail = '') => {
+            console.log(cond ? 'PASS' : '::error::FAIL', name, detail)
+            if (!cond) failed++
+          }
+          const call = async (method, path, { token, body, headers = {}, timeout = 20000 } = {}) => {
+            const t0 = Date.now()
+            const res = await fetch(BASE + path, {
+              method,
+              headers: {
+                ...(body ? { 'content-type': 'application/json' } : {}),
+                ...(token ? { authorization: 'Bearer ' + token } : {}),
+                ...headers
+              },
+              body: body ? JSON.stringify(body) : undefined,
+              signal: AbortSignal.timeout(timeout)
+            })
+            let data = null
+            try { data = await res.json() } catch {}
+            return { status: res.status, data, ms: Date.now() - t0 }
+          }
+          const request = (symbol) => ({
+            schemaVersion: 2,
+            asOf: new Date().toISOString(),
+            locale: 'ko',
+            stocks: [{ market: 'US', symbol, key: 'US:' + symbol }],
+            options: { includeHoldings: false, includeHistory: false, includeThesis: false, lookbackDays: 90 }
+          })
+
+          const config = await call('GET', '/v1/config')
+          ok('/v1/config', config.status === 200 && config.data?.ok, JSON.stringify(config.data))
+          ok('reports enabled (closed beta)', config.data?.reports === true)
+
+          const browser = await call('POST', '/v1/auth/device', { headers: { origin: 'https://evil.example' } })
+          ok('browser Origin rejected', browser.status === 403, String(browser.status))
+
+          const device = await call('POST', '/v1/auth/device')
+          ok('device account created', device.status === 200 && typeof device.data?.token === 'string', String(device.status))
+          const token = device.data?.token
+          const me0 = await call('GET', '/v1/me', { token })
+          ok('balance 0', me0.status === 200 && me0.data?.credits?.available === 0, JSON.stringify(me0.data?.credits))
+          const accountId = me0.data?.id
+          ok('account id returned', typeof accountId === 'string', String(accountId))
+
+          const refused = await call('POST', '/v1/reports', { token, body: request(SYMBOL), headers: { 'idempotency-key': 'smoke-' + Date.now() + '-refused' } })
+          ok('report refused with 402, no model call', refused.status === 402 && refused.data?.error === 'ERR_CREDITS_INSUFFICIENT', JSON.stringify(refused.data))
+          ok('bad token rejected', (await call('GET', '/v1/me', { token: 'x'.repeat(43) })).status === 401)
+
+          if (BILLABLE === 'true') {
+            if (!ADMIN_TOKEN) { ok('ADMIN_TOKEN secret present', false); process.exit(1) }
+            const grant = await call('POST', '/v1/admin/credits', {
+              headers: { authorization: 'Bearer ' + ADMIN_TOKEN },
+              body: { userId: accountId, amount: 1, kind: 'grant', ref: 'smoke-' + process.env.GITHUB_RUN_ID }
+            })
+            ok('admin grant 1', grant.status === 200 && grant.data?.credits?.available === 1, JSON.stringify(grant.data))
+            const key = 'smoke-' + process.env.GITHUB_RUN_ID + '-live'
+            const req = request(SYMBOL)
+            const live = await call('POST', '/v1/reports', { token, body: req, headers: { 'idempotency-key': key }, timeout: 120000 })
+            ok('live report 200', live.status === 200 && live.data?.ok, `${live.status} ${live.ms}ms ${live.data?.error || ''}`)
+            if (live.status === 200) {
+              let report
+              try { report = normalizeAnalysisResult(live.data.result, req) } catch (e) { ok('app-side re-validation', false, e.message) }
+              if (report) {
+                ok('app-side re-validation', true, `status=${report.status} sources=${report.sources.length} highlights=${report.highlights.length}`)
+                console.log('--- summary ---\n' + report.summary)
+                for (const h of report.highlights) console.log('* ' + h.text + ' ' + JSON.stringify(h.sourceIds))
+                for (const w of report.watchItems) console.log('? ' + w)
+                for (const s of report.sources) console.log(`[${s.id}] ${s.publisher} ${s.publishedAt.slice(0, 10)} ${s.title} ${s.url}`)
+              }
+              const me1 = await call('GET', '/v1/me', { token })
+              ok('charged exactly 1', me1.data?.credits?.available === 0 && me1.data?.credits?.pending === 0, JSON.stringify(me1.data?.credits))
+              const again = await call('POST', '/v1/reports', { token, body: { ...req, asOf: new Date().toISOString() }, headers: { 'idempotency-key': key }, timeout: 30000 })
+              ok('same key replays without charge', again.status === 200 && again.data?.replayed === true, `${again.status} ${again.ms}ms`)
+              const me2 = await call('GET', '/v1/me', { token })
+              ok('still 0 after replay', me2.data?.credits?.available === 0, JSON.stringify(me2.data?.credits))
+            } else {
+              const me1 = await call('GET', '/v1/me', { token })
+              ok('failed report not charged', me1.data?.credits?.available === 1, JSON.stringify(me1.data?.credits))
+            }
+          }
+          await call('POST', '/v1/auth/logout', { token })
+          if (failed) process.exit(1)
+          NODE
