@@ -155,7 +155,9 @@ async function tossConfirm(env, fetchImpl, { paymentKey, orderId, amount }) {
       code: typeof data?.code === 'string' ? data.code.slice(0, 60) : 'ERR_PAYMENT_CONFIRM',
       // 409 means the original idempotent confirmation is still processing.
       // 429 and 5xx may have an unknown outcome; replay the SAME key later.
-      retryable: res.status === 429 || res.status >= 500 ||
+      retryable:
+        res.status === 429 ||
+        res.status >= 500 ||
         (res.status === 409 && data?.code === 'IDEMPOTENT_REQUEST_PROCESSING')
     }
   if (
@@ -224,9 +226,7 @@ export async function paymentSuccess(env, url, { fetchImpl = fetch, now = Date.n
       // Do NOT permanently fail a payment with an unknown provider outcome.
       // Keep confirming and let a same-key retry reconcile approval safely.
       await database
-        .prepare(
-          `UPDATE orders SET failure_code = ? WHERE id = ? AND status = 'confirming'`
-        )
+        .prepare(`UPDATE orders SET failure_code = ? WHERE id = ? AND status = 'confirming'`)
         .bind(confirmed.code, orderId)
         .run()
       return page(

@@ -338,7 +338,6 @@ test('toss confirm rejection or mismatch credits nothing', async () => {
   assert.deepEqual(await me(ctx, token), { available: 0, pending: 0 })
 })
 
-
 test('Toss timeout leaves an uncertain payment recoverable with the SAME provider key', async () => {
   const ctx = setup()
   const token = await signIn(ctx)
@@ -346,11 +345,15 @@ test('Toss timeout leaves an uncertain payment recoverable with the SAME provide
   const url = (paymentKey) =>
     `/pay/success?paymentKey=${paymentKey}&orderId=${checkout.orderId}&amount=990`
 
-  ctx.setTossReply(() => { throw new Error('simulated response lost after approval') })
+  ctx.setTossReply(() => {
+    throw new Error('simulated response lost after approval')
+  })
   const uncertain = await ctx.call('GET', url('pk_recover'))
   assert.equal(uncertain.status, 503)
   assert.match(await uncertain.text(), /중복 결제/)
-  const pending = ctx.database.raw.prepare('SELECT * FROM orders WHERE id = ?').get(checkout.orderId)
+  const pending = ctx.database.raw
+    .prepare('SELECT * FROM orders WHERE id = ?')
+    .get(checkout.orderId)
   assert.equal(pending.status, 'confirming')
   assert.equal(pending.payment_key, 'pk_recover')
   assert.deepEqual(await me(ctx, token), { available: 0, pending: 0 })
@@ -363,9 +366,14 @@ test('Toss timeout leaves an uncertain payment recoverable with the SAME provide
   assert.equal((await ctx.call('GET', url('pk_other'))).status, 409)
   assert.equal(ctx.toss.length, 1)
 
-  ctx.setTossReply((body) => Response.json({
-    ...body, totalAmount: body.amount, status: 'DONE', approvedAt: '2026-11-25T00:02:00Z'
-  }))
+  ctx.setTossReply((body) =>
+    Response.json({
+      ...body,
+      totalAmount: body.amount,
+      status: 'DONE',
+      approvedAt: '2026-11-25T00:02:00Z'
+    })
+  )
   assert.equal((await ctx.call('GET', url('pk_recover'))).status, 200)
   assert.equal(ctx.toss.length, 2)
   assert.deepEqual(ctx.toss[0].body, ctx.toss[1].body)
@@ -380,11 +388,14 @@ test('Toss in-progress idempotency error remains recoverable, card rejection doe
   const token = await signIn(ctx)
   const checkout = await (await ctx.call('POST', '/v1/credits/checkout', { token })).json()
   const url = `/pay/success?paymentKey=pk_processing&orderId=${checkout.orderId}&amount=990`
-  ctx.setTossReply(() => Response.json(
-    { code: 'IDEMPOTENT_REQUEST_PROCESSING' }, { status: 409 }
-  ))
+  ctx.setTossReply(() =>
+    Response.json({ code: 'IDEMPOTENT_REQUEST_PROCESSING' }, { status: 409 })
+  )
   assert.equal((await ctx.call('GET', url)).status, 503)
-  assert.equal(ctx.database.raw.prepare('SELECT status FROM orders WHERE id = ?').get(checkout.orderId).status, 'confirming')
+  assert.equal(
+    ctx.database.raw.prepare('SELECT status FROM orders WHERE id = ?').get(checkout.orderId).status,
+    'confirming'
+  )
   ctx.tick(80_000)
   ctx.setTossReply((body) => Response.json({ ...body, totalAmount: body.amount, status: 'DONE' }))
   assert.equal((await ctx.call('GET', url)).status, 200)
@@ -393,10 +404,15 @@ test('Toss in-progress idempotency error remains recoverable, card rejection doe
   const rejectedCheckout = await (await ctx.call('POST', '/v1/credits/checkout', { token })).json()
   ctx.setTossReply(() => Response.json({ code: 'REJECT_CARD_PAYMENT' }, { status: 400 }))
   const rejected = await ctx.call(
-    'GET', `/pay/success?paymentKey=pk_rejected&orderId=${rejectedCheckout.orderId}&amount=990`
+    'GET',
+    `/pay/success?paymentKey=pk_rejected&orderId=${rejectedCheckout.orderId}&amount=990`
   )
   assert.equal(rejected.status, 402)
-  assert.equal(ctx.database.raw.prepare('SELECT status FROM orders WHERE id = ?').get(rejectedCheckout.orderId).status, 'failed')
+  assert.equal(
+    ctx.database.raw.prepare('SELECT status FROM orders WHERE id = ?').get(rejectedCheckout.orderId)
+      .status,
+    'failed'
+  )
   assert.deepEqual(await me(ctx, token), { available: 10, pending: 0 })
 })
 
