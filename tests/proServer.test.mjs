@@ -388,9 +388,7 @@ test('Toss in-progress idempotency error remains recoverable, card rejection doe
   const token = await signIn(ctx)
   const checkout = await (await ctx.call('POST', '/v1/credits/checkout', { token })).json()
   const url = `/pay/success?paymentKey=pk_processing&orderId=${checkout.orderId}&amount=990`
-  ctx.setTossReply(() =>
-    Response.json({ code: 'IDEMPOTENT_REQUEST_PROCESSING' }, { status: 409 })
-  )
+  ctx.setTossReply(() => Response.json({ code: 'IDEMPOTENT_REQUEST_PROCESSING' }, { status: 409 }))
   assert.equal((await ctx.call('GET', url)).status, 503)
   assert.equal(
     ctx.database.raw.prepare('SELECT status FROM orders WHERE id = ?').get(checkout.orderId).status,
