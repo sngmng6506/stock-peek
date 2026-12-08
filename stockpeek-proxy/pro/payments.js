@@ -15,6 +15,8 @@ import {
 import { requireUser } from './auth.js'
 
 const CHECKOUT_TTL_MS = 30 * 60 * 1000
+// Toss confirms can take up to 60s. Only one request may retry a stale claim.
+const CONFIRM_RETRY_AFTER_MS = 75 * 1000
 const TOSS_SDK = 'https://js.tosspayments.com/v2/standard'
 const TOSS_CONFIRM = 'https://api.tosspayments.com/v1/payments/confirm'
 
@@ -136,10 +138,10 @@ async function tossConfirm(env, fetchImpl, { paymentKey, orderId, amount }) {
         'idempotency-key': 'confirm-' + orderId
       },
       body: JSON.stringify({ paymentKey, orderId, amount }),
-      signal: AbortSignal.timeout(15_000)
+      signal: AbortSignal.timeout(60_000)
     })
   } catch {
-    return { ok: false, code: 'ERR_PAYMENT_NETWORK' }
+    return { ok: false, code: 'ERR_PAYMENT_NETWORK', retryable: true }
   }
   let data = null
   try {
@@ -150,7 +152,11 @@ async function tossConfirm(env, fetchImpl, { paymentKey, orderId, amount }) {
   if (!res.ok)
     return {
       ok: false,
-      code: typeof data?.code === 'string' ? data.code.slice(0, 60) : 'ERR_PAYMENT_CONFIRM'
+      code: typeof data?.code === 'string' ? data.code.slice(0, 60) : 'ERR_PAYMENT_CONFIRM',
+      // 409 means the original idempotent confirmation is still processing.
+      // 429 and 5xx may have an unknown outcome; replay the SAME key later.
+      retryable: res.status === 429 || res.status >= 500 ||
+        (res.status === 409 && data?.code === 'IDEMPOTENT_REQUEST_PROCESSING')
     }
   if (
     data?.status !== 'DONE' ||
@@ -183,20 +189,52 @@ export async function paymentSuccess(env, url, { fetchImpl = fetch, now = Date.n
   if (amount !== order.amount)
     return page('결제 금액이 주문과 달라요', '<p>결제가 승인되지 않았어요.</p>', { status: 400 })
   const at = nowIso(now)
-  // Only one redirect may confirm. A concurrent duplicate sees no change.
-  const claim = await database
-    .prepare(
-      `UPDATE orders SET status = 'confirming', updated_at = ? WHERE id = ? AND status = 'created'`
-    )
-    .bind(at, orderId)
-    .run()
+  let claim
+  if (order.status === 'created') {
+    // Persist the first paymentKey before contacting Toss. Every retry must use
+    // that same paymentKey/order/amount and the unchanged provider idempotency key.
+    claim = await database
+      .prepare(
+        `UPDATE orders SET status = 'confirming', payment_key = ?, updated_at = ?
+         WHERE id = ? AND status = 'created'`
+      )
+      .bind(paymentKey, at, orderId)
+      .run()
+  } else if (order.status === 'confirming' && order.payment_key === paymentKey) {
+    // The previous Worker could have been evicted or timed out after Toss approved.
+    // Allow one caller to reclaim a stale attempt, never a different paymentKey.
+    claim = await database
+      .prepare(
+        `UPDATE orders SET updated_at = ?, failure_code = NULL
+         WHERE id = ? AND status = 'confirming' AND payment_key = ? AND updated_at <= ?`
+      )
+      .bind(at, orderId, paymentKey, nowIso(now - CONFIRM_RETRY_AFTER_MS))
+      .run()
+  }
   if ((claim?.meta?.changes ?? 0) !== 1)
-    return page('결제를 처리하고 있어요', '<p>잠시 후 앱에서 잔액을 새로고침해 주세요.</p>', {
-      status: 409
-    })
+    return page(
+      '결제를 확인하고 있어요',
+      '<p>이미 처리 중이거나 종료된 요청입니다. 새 결제 대신 잠시 후 이 페이지를 다시 확인해 주세요.</p>',
+      { status: 409 }
+    )
 
   const confirmed = await tossConfirm(env, fetchImpl, { paymentKey, orderId, amount: order.amount })
   if (!confirmed.ok) {
+    if (confirmed.retryable) {
+      // Do NOT permanently fail a payment with an unknown provider outcome.
+      // Keep confirming and let a same-key retry reconcile approval safely.
+      await database
+        .prepare(
+          `UPDATE orders SET failure_code = ? WHERE id = ? AND status = 'confirming'`
+        )
+        .bind(confirmed.code, orderId)
+        .run()
+      return page(
+        '결제 확인이 지연되고 있어요',
+        '<p>결제가 승인됐을 수 있습니다. 중복 결제를 시도하지 말고 약 1분 후 이 페이지를 다시 확인해 주세요.</p>',
+        { status: 503 }
+      )
+    }
     await database
       .prepare(
         `UPDATE orders SET status = 'failed', failure_code = ?, updated_at = ? WHERE id = ? AND status = 'confirming'`
