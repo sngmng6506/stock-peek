@@ -74,3 +74,17 @@ SELECT day, used, updated_at FROM analysis_daily_usage ORDER BY updated_at DESC 
 Do not paste D1 `token_hash` or private report bodies in bug reports. Investigate `ERR_ANALYSIS_NO_COVERAGE` as SEC fetch/access failures; `ERR_MODEL_HTTP` as provider/authorization/model/JSON Schema issues. Neither indicates successful paid report generation.
 
 Latest known OpenRouter model is `anthropic/claude-sonnet-5.5`. Deployment remains operator-only; do not copy the token into Electron/website assets.
+
+## Never downgrade the running Pro beta Worker
+
+The live Worker has previously served `GET /v1/config` from the **unmerged P6 Pro branch**.
+The released `main` Worker code does **not** include `stockpeek-proxy/pro/router.js`.
+Deploying `main` directly could remove the existing authentication, credits, and
+report APIs while leaving their D1 records in place.
+
+The manual-only GitHub Actions deployment now runs
+`node scripts/guard-proxy-deploy.mjs` **before** a live deploy. If local Pro
+source is absent, it permits deployment only when live `/v1/config` returns HTTP
+404. Remote failures, unknown statuses, or an existing Pro API stop the deploy
+without modifying Cloudflare. This does not protect a direct local `wrangler deploy`:
+run the guard from the repository root first. The guard performs no billable call.

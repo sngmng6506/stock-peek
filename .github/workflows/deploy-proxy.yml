@@ -49,6 +49,10 @@ jobs:
         working-directory: stockpeek-proxy
         run: npx --yes "$WRANGLER" deploy --dry-run
 
+      - name: Prevent Pro route downgrade
+        if: ${{ inputs.deploy }}
+        run: node scripts/guard-proxy-deploy.mjs
+
       - name: Deploy
         if: ${{ inputs.deploy }}
         working-directory: stockpeek-proxy
