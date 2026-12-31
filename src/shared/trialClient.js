@@ -408,7 +408,7 @@ async function post({ fetchImpl, url, body, token, timeoutMs }) {
   }
 }
 
-export async function requestTrial({ fetchImpl, config, request, timeoutMs = 300_000 }) {
+export async function requestTrial({ fetchImpl, config, request, timeoutMs = 420_000 }) {
   if (
     !config?.token ||
     (!DEVICE_TOKEN.test(config.token) && !/^[A-Za-z0-9_.-]{32,256}$/.test(config.token))

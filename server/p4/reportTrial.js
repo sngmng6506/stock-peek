@@ -1750,7 +1750,8 @@ function peerTable(web, own, company, lang) {
   const compared = known.filter((p) => p.metrics.marginYoY != null)
   const up = compared.filter((p) => p.metrics.marginYoY > 0).length
   return (
-    (compared.length
+    // A count of one says nothing the table does not.
+    (compared.length > 1
       ? '<p>' + esc(t.peerCount.replace('{n}', compared.length).replace('{k}', up)) + '</p>'
       : '') +
     '<table class="peers"><tr><th>' +
@@ -2064,6 +2065,8 @@ export function renderTrialReport({
     '.breakers{margin:2px 0;padding-inline-start:16px;line-height:1.5}.breakers li{margin-top:2px}.open{margin-top:5px;line-height:1.5}.news{margin:3px 0 0;font-size:8.8pt;line-height:1.5}.pair .peers+.news{margin-top:5px}.terms{border-top:1px solid #15171c;margin:7px 0 0;padding-top:5px;font-size:8.8pt;line-height:1.55}.terms span{margin-inline-end:9px}h1.tight{font-size:20pt;margin:7px 0 4px}h1.tight+.lead{margin:0}' +
     '.refs{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:4px;font-size:8pt;line-height:1.5;color:#5a606b}.refs span{margin-inline-end:6px}.refs a{text-decoration:underline}' +
     '.web{border-top:1px solid #15171c;margin-top:12px;padding-top:6px;font-size:8.8pt;line-height:1.5;break-inside:avoid}.web-columns{display:table;width:100%;table-layout:fixed}.web-columns>div{display:table-cell;vertical-align:top;width:50%}.web-columns>div+div{padding-inline-start:6mm}.web h3{font-size:10pt;margin:0 0 2px}.web-meta{font-size:8pt;color:#5a606b}' +
+    // Malgun Gothic is wider than the fonts this layout was measured with.
+    (n.insight ? 'html[lang=ko] body,html[lang=ja] body{letter-spacing:-.025em}' : '') +
     'html[lang=ar] body,html[lang=ar] h1,html[lang=ar] .memo{font-family:"Noto Naskh Arabic","Noto Sans Arabic",serif}' +
     '</style></head><body><div class="top"><span>' +
     (n.insight ? '<b class="name">' + esc(text(company, 100)) + '</b> ' : '') +

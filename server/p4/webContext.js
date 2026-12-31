@@ -3,12 +3,13 @@
 // sent: no memo, holdings or activity. The model may only select search results
 // returned as url_citation annotations; tickers are verified in SEC/OpenDART.
 import { normalizeWebContext } from './reportTrial.js'
+import { MODEL_REASONING } from './trialNarrator.js'
 
 const CHAT_URL = 'https://openrouter.ai/api/v1/chat/completions'
 const SEC_TICKERS = 'https://www.sec.gov/files/company_tickers_exchange.json'
 const NEWS_MAX_AGE_DAYS = 90
 export const WEB_CALLS = 2
-export const WEB_MAX_TOKENS = 1200
+export const WEB_MAX_TOKENS = 4000
 export const WEB_PLUGIN = Object.freeze({ id: 'web', engine: 'exa', max_results: 5 })
 const LANGUAGES = { ko: 'Korean', en: 'English', ja: 'Japanese', ar: 'Arabic' }
 
@@ -148,14 +149,14 @@ export function createWebContextProvider({ fetchImpl, apiKey, model, lookup, sna
       const res = await fetchImpl(CHAT_URL, {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(45000),
+        signal: AbortSignal.timeout(90_000),
         redirect: 'error',
         body: JSON.stringify({
           model,
           stream: false,
           max_tokens: WEB_MAX_TOKENS,
           usage: { include: true },
-          temperature: 0,
+          reasoning: { ...MODEL_REASONING },
           plugins: [{ ...WEB_PLUGIN }],
           provider: { require_parameters: true, zdr: true },
           response_format: { type: 'json_schema', json_schema: { name, strict: true, schema } },

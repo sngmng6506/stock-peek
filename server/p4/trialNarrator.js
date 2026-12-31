@@ -16,7 +16,9 @@ const obj = (properties, required = Object.keys(properties)) => ({
 })
 // Lengths are stated as descriptions and enforced by validateTrialNarrative:
 // not every provider supports maxLength/maxItems in strict structured output.
-export const MODEL_MAX_TOKENS = 3500
+// Includes thinking tokens, which current Claude models always use.
+export const MODEL_MAX_TOKENS = 8000
+export const MODEL_REASONING = Object.freeze({ effort: 'low', exclude: true })
 const schemaFor = (locale) => {
   // Korean and Japanese say more per character and take more room on the page.
   const density = { ko: 0.6, ja: 0.5 }[locale] || 1
@@ -250,18 +252,25 @@ export function createTrialNarrator({ fetchImpl, apiKey, model, providerMaxPrice
   )
     fail('ERR_MODEL_PRICE')
   return async function narrate(input) {
-    const prompt = buildTrialPrompt(input)
+    let prompt
+    try {
+      prompt = buildTrialPrompt(input)
+    } catch (error) {
+      // Nothing was sent, so nothing was charged.
+      error.usage = { costUsd: 0 }
+      throw error
+    }
     const response = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(90000),
+      signal: AbortSignal.timeout(150_000),
       redirect: 'error',
       body: JSON.stringify({
         model,
         stream: false,
         max_tokens: MODEL_MAX_TOKENS,
         usage: { include: true },
-        temperature: 0,
+        reasoning: { ...MODEL_REASONING },
         provider: providerMaxPrice
           ? {
               require_parameters: true,

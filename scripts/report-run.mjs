@@ -65,6 +65,18 @@ export function parseArgs(argv) {
 
 // Only these official hosts and OpenRouter can be reached. Redirects are refused.
 const OFFICIAL = ['data.sec.gov', 'www.sec.gov', 'opendart.fss.or.kr', 'dart.fss.or.kr']
+const STEPS = {
+  stock_peek_trial: '리포트',
+  stock_peek_news: '뉴스',
+  stock_peek_peers: '비슷한 회사'
+}
+function name(options) {
+  try {
+    return STEPS[JSON.parse(options.body).response_format.json_schema.name] || 'AI'
+  } catch {
+    return 'AI'
+  }
+}
 export function createFetchers(fetchImpl, onModelError = () => {}) {
   const official = async (url, options = {}) => {
     const u = new URL(url)
@@ -82,18 +94,45 @@ export function createFetchers(fetchImpl, onModelError = () => {}) {
   }
   const model = async (url, options) => {
     if (new URL(url).origin !== 'https://openrouter.ai') throw new Error('ERR_FETCH_HOST')
-    const res = await fetchImpl(url, { ...options, redirect: 'error' })
-    if (!res.ok) {
-      const body = await res
-        .clone()
-        .json()
-        .catch(() => null)
-      const message = String(body?.error?.message || '')
+    const started = Date.now()
+    const report = (message) =>
       onModelError(
-        `OpenRouter HTTP ${res.status}` +
-          (message ? ': ' + message.replace(/sk-or-\S+/g, '[key]').slice(0, 300) : '')
+        `[${name(options)}, ${Math.round((Date.now() - started) / 1000)}초] ` +
+          message.replace(/sk-or-\S+/g, '[key]').slice(0, 300)
       )
+    let res
+    try {
+      res = await fetchImpl(url, { ...options, redirect: 'error' })
+    } catch (error) {
+      report(
+        error?.name === 'TimeoutError'
+          ? 'OpenRouter 응답이 제한 시간을 넘었습니다.'
+          : 'OpenRouter 연결이 끊겼습니다: ' + (error?.cause?.code || error?.message || error)
+      )
+      throw error
     }
+    let body
+    try {
+      body = await res.clone().json()
+    } catch (error) {
+      report(
+        error?.name === 'TimeoutError'
+          ? 'OpenRouter 응답이 제한 시간을 넘었습니다.'
+          : `OpenRouter가 아닌 응답입니다 (HTTP ${res.status}, ${res.headers.get('content-type')}). 회사 보안 장비가 막았을 수 있습니다.`
+      )
+      return res
+    }
+    const choice = body?.choices?.[0]
+    const problem = body?.error || choice?.error
+    if (!res.ok || problem)
+      report(
+        `OpenRouter 오류 HTTP ${res.status}: ` +
+          [problem?.message, problem?.metadata?.raw]
+            .filter((v) => typeof v === 'string')
+            .join(' / ')
+      )
+    else if (choice && choice.finish_reason !== 'stop')
+      report(`AI 답변이 끝까지 나오지 않았습니다 (${choice.finish_reason}).`)
     return res
   }
   return { official, fetchJson, model }
@@ -177,11 +216,20 @@ export async function generateReport({ options, config, fetchImpl, onModelError,
     dartApiKey: config.dart,
     secUserAgent: config.agent
   })
-  const narrate = createTrialNarrator({
+  const narrator = createTrialNarrator({
     fetchImpl: model,
     apiKey: config.openrouter,
     model: config.model
   })
+  const narrate = async (input) => {
+    if (input.feedback) onModelError?.('AI 결과를 고쳐 다시 요청합니다: ' + input.feedback)
+    try {
+      return await narrator(input)
+    } catch (error) {
+      if (/^ERR_[A-Z_]+$/.test(error?.message || '')) onModelError?.('AI 단계: ' + error.message)
+      throw error
+    }
+  }
   const webContext = options.web
     ? createWebContextProvider({
         fetchImpl: model,
@@ -339,6 +387,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
         ? `.env 파일에 ${error.missing.join(', ')} 값을 넣어 주세요. (.env.example 참고)`
         : MESSAGES[code] || (/^ERR_[A-Z_]+$/.test(code) ? code : 'ERR_REPORT_RUN')) + '\n'
     )
-    if (error?.costUsd) process.stderr.write(`AI 비용(최대 추정): $${error.costUsd.toFixed(4)}\n`)
+    if (error?.costUsd)
+      process.stderr.write(
+        `AI 비용: 많아야 $${error.costUsd.toFixed(2)} (실제 청구액은 OpenRouter Activity에서 확인)\n`
+      )
     process.exitCode = 1
   })

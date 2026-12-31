@@ -317,3 +317,30 @@ test('keyless demo runs the whole local pipeline on fictional responses', async 
   assert.equal(plain.narrative.view.verdict, 'defer')
   assert.match(trialReportHtml(plain), /다음 공시에서 확인할 조건/)
 })
+
+test('local command explains each AI failure without exposing the key', async () => {
+  const run = async (reply) => {
+    const messages = []
+    await assert.rejects(
+      generateReport({
+        options: demoOptions,
+        config: demoConfig,
+        now: demoNow,
+        onModelError: (m) => messages.push(m),
+        fetchImpl: (url, init) => (url.includes('openrouter') ? reply() : demoFetch(url, init))
+      })
+    )
+    return messages.join('\n')
+  }
+  const timeout = await run(async () => {
+    throw new DOMException('late', 'TimeoutError')
+  })
+  assert.match(timeout, /제한 시간/)
+  const page = async () => new Response('<html>', { headers: { 'content-type': 'text/html' } })
+  assert.match(await run(page), /OpenRouter가 아닌 응답/)
+  const upstream = await run(async () =>
+    Response.json({ error: { message: 'bad key sk-or-v1-secret' } }, { status: 401 })
+  )
+  assert.match(upstream, /HTTP 401: bad key \[key\]/)
+  assert.doesNotMatch(upstream, /secret/)
+})
