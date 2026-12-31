@@ -1,0 +1,91 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { runTrialReport } from '../server/p4/trialRunner.js'
+import { buildTrialPrompt, createTrialNarrator } from '../server/p4/trialNarrator.js'
+
+const source = {
+  id: 's1',
+  title: 'Synthetic filing',
+  url: 'https://www.sec.gov/example',
+  publishedAt: '2026-01-01',
+  text: 'Revenue increased. Operating income declined.'
+}
+const draft = {
+  title: '실적 변동',
+  summary: '매출이 늘었다.',
+  view: {
+    verdict: 'revise',
+    support: [{ sourceId: 's1', quote: 'Revenue increased.' }],
+    reconsider: [{ sourceId: 's1', quote: 'Operating income declined.' }],
+    comment: '이익도 확인할 필요가 있다.',
+    revision: '이익 추이를 함께 확인한다.'
+  },
+  checkpoints: [],
+  conclusion: '이익 추이를 확인한다.',
+  citations: Object.fromEntries(
+    ['title', 'summary', 'comment', 'conclusion', 'revision'].map((k) => [
+      k,
+      { sourceId: 's1', quote: 'Revenue increased.' }
+    ])
+  )
+}
+
+test('retry only a rejected draft; count both calls', async () => {
+  let calls = 0
+  const result = await runTrialReport({
+    company: 'Example',
+    memo: '매출이 늘 것이다.',
+    sources: [source],
+    asOf: '2026-01-02',
+    narrate: async () => ({
+      draft: ++calls === 1 ? { ...draft, title: '매수 추천' } : draft,
+      usage: { costUsd: 0.01 }
+    })
+  })
+  assert.equal(calls, 2)
+  assert.equal(result.attempts.length, 2)
+  assert.match(result.html, /<!doctype html>/)
+})
+test('network failure is not retried', async () => {
+  let calls = 0
+  await assert.rejects(
+    runTrialReport({
+      company: 'Example',
+      sources: [source],
+      asOf: '2026-01-02',
+      narrate: async () => {
+        calls++
+        throw new Error('ERR_MODEL_HTTP')
+      }
+    })
+  )
+  assert.equal(calls, 1)
+})
+test('prompt projects only allowed fields', () => {
+  const p = buildTrialPrompt({
+    company: 'Example',
+    memo: '',
+    sources: [{ ...source, secret: 'hidden' }],
+    facts: [],
+    holdings: { quantity: 42 },
+    history: ['secret']
+  })
+  assert.doesNotMatch(JSON.stringify(p), /hidden|holdings|history|quantity/)
+})
+test('narrator records provider cost even for invalid JSON', async () => {
+  const f = createTrialNarrator({
+    apiKey: 'test',
+    model: 'test',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        usage: { cost: 0.02 },
+        choices: [{ finish_reason: 'stop', message: { content: 'bad' } }]
+      })
+    })
+  })
+  await assert.rejects(
+    f({ company: 'Example', sources: [source] }),
+    (e) => e.usage?.costUsd === 0.02
+  )
+})

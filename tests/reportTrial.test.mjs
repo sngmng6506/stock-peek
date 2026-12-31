@@ -1,0 +1,116 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  validateTrialNarrative,
+  renderTrialReport,
+  compareFactValues
+} from '../server/p4/reportTrial.js'
+
+const sources = [
+  {
+    id: 's1',
+    title: 'Quarterly filing <test>',
+    url: 'https://dart.fss.or.kr/example',
+    publishedAt: '2026-12-01',
+    text: 'Revenue 120 million. Operating income -5 million.'
+  }
+]
+const facts = [
+  { id: 'f1', label: 'Revenue', period: '2026 Q3', value: 120, unit: 'million', sourceId: 's1' },
+  {
+    id: 'f2',
+    label: 'Operating income',
+    period: '2026 Q3',
+    value: -5,
+    unit: 'million',
+    sourceId: 's1'
+  }
+]
+const draft = {
+  title: 'Revenue review',
+  summary: 'Revenue 120 million',
+  view: {
+    verdict: 'maintain',
+    support: [{ sourceId: 's1', quote: 'Revenue 120 million.' }],
+    reconsider: [],
+    comment: 'Evidence available.',
+    revision: ''
+  },
+  checkpoints: [],
+  conclusion: 'Review the filing.',
+  citations: Object.fromEntries(
+    ['title', 'summary', 'comment', 'conclusion'].map((k) => [
+      k,
+      { sourceId: 's1', quote: 'Revenue 120 million.' }
+    ])
+  )
+}
+const context = { sources, facts, memo: 'Revenue growth' }
+
+test('validates quotations and renders escaped static charts', () => {
+  assert.equal(validateTrialNarrative(draft, context).view.verdict, 'maintain')
+  const html = renderTrialReport({
+    company: '<Company>',
+    asOf: '2026-12-31',
+    ...context,
+    narrative: draft
+  })
+  assert.match(html, /&lt;Company&gt;/)
+  assert.match(html, /Quarterly filing &lt;test&gt;/)
+  assert.match(html, /<svg/)
+  assert.doesNotMatch(html, /<script/i)
+})
+test('rejects invented quotations, numbers and advice', () => {
+  const change = (patch) => ({ ...draft, ...patch })
+  assert.throws(
+    () => validateTrialNarrative(change({ summary: 'Revenue 999 million' }), context),
+    /NUMBER/
+  )
+  assert.throws(
+    () => validateTrialNarrative(change({ title: 'Buy stock price target' }), context),
+    /ADVICE/
+  )
+  assert.throws(
+    () =>
+      validateTrialNarrative(
+        change({
+          view: { ...draft.view, support: [{ sourceId: 's1', quote: 'Revenue doubled' }] }
+        }),
+        context
+      ),
+    /QUOTE/
+  )
+  assert.throws(
+    () =>
+      validateTrialNarrative(draft, {
+        ...context,
+        sources: [{ ...sources[0], url: 'javascript:alert(1)' }]
+      }),
+    /URL/
+  )
+})
+test('does not infer a verdict without a memo or supporting evidence', () => {
+  assert.equal(validateTrialNarrative(draft, { ...context, memo: '' }).view.verdict, 'defer')
+  const reset = { ...draft, view: { ...draft.view, verdict: 'reset', reconsider: [] } }
+  assert.equal(validateTrialNarrative(reset, context).view.verdict, 'defer')
+})
+test('growth handles negative and zero bases', () => {
+  assert.equal(compareFactValues(120, 100), 20)
+  assert.equal(compareFactValues(10, 0), null)
+  assert.equal(compareFactValues(10, -5), null)
+})
+test('rejects inconsistent series units and duplicate periods', () => {
+  const input = { company: 'Company', asOf: '2026-12-31', ...context, narrative: draft }
+  assert.throws(
+    () => renderTrialReport({ ...input, facts: [facts[0], { ...facts[0], id: 'f3' }] }),
+    /FACT_PERIOD/
+  )
+  assert.throws(
+    () =>
+      renderTrialReport({
+        ...input,
+        facts: [facts[0], { ...facts[0], id: 'f3', period: '2026 Q4', unit: 'USD' }]
+      }),
+    /FACT_UNIT/
+  )
+})
