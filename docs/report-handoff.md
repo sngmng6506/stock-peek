@@ -27,6 +27,7 @@ Node 22 이상이 필요하다. 배포·D1·초대 코드 없이 Worker와 같�
 1. `npm install`
 2. `.env.example`을 `.env`로 복사하고 `OPENROUTER_API_KEY`, `DART_API_KEY` 입력
 3. `npm run report -- --check` (키·연결 확인, AI 호출 없음)
+   AI 호출만 멈추면 `npm run report -- --check-ai`로 네트워크 문제인지 가려낸다.
 4. `npm run report -- 005930 "투자 관점"`
 
 결과는 `.private/`에 HTML과 PDF로 저장된다. PDF는 설치된 Edge나 Chrome으로

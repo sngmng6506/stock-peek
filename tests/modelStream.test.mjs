@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { streamCompletion } from '../server/p4/modelStream.js'
-import { generateReport } from '../scripts/report-run.mjs'
+import { checkAi, generateReport } from '../scripts/report-run.mjs'
 import { demoConfig, demoFetch, demoNow, demoOptions } from '../scripts/report-demo.mjs'
 
 const url = 'https://openrouter.ai/api/v1/chat/completions'
@@ -99,4 +99,47 @@ test('a whole report is generated from streamed answers', async () => {
   assert.equal(result.status, 'generated_unbilled')
   assert.equal(result.webContext.news.length, 2)
   assert.equal(costUsd.toFixed(2), '0.06')
+})
+
+test('AI check tells a blocked network from a format problem', async () => {
+  const reply = () =>
+    Response.json({ choices: [{ finish_reason: 'stop', message: { content: 'OK' } }] })
+  const check = (handler) =>
+    checkAi({
+      config: demoConfig,
+      timeoutMs: 40,
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body)
+        const kind = body.response_format
+          ? 'format'
+          : body.stream
+            ? 'stream'
+            : body.model === demoConfig.model
+              ? 'small'
+              : 'large'
+        const result = await handler(kind, init)
+        if (result) return result
+        return kind === 'large'
+          ? Response.json({ error: { message: 'no such model' } }, { status: 400 })
+          : kind === 'stream'
+            ? sse(delta({ content: 'OK' }) + 'data: [DONE]\n\n', 500)
+            : reply()
+      }
+    })
+  // AbortSignal.timeout alone does not keep Node running; a real socket would.
+  const hang = (init) =>
+    new Promise((_, reject) => {
+      const alive = setTimeout(() => {}, 1000)
+      init.signal.addEventListener('abort', () => {
+        clearTimeout(alive)
+        reject(init.signal.reason)
+      })
+    })
+  const all = await check(() => null)
+  assert.ok(all.rows.every((r) => r.ok))
+  assert.match(all.verdict, /모두 정상/)
+  assert.match((await check((k, init) => k === 'small' && hang(init))).verdict, /막고 있을/)
+  const page = new Response('<html>', { headers: { 'content-type': 'text/html' } })
+  assert.match((await check((k) => k === 'large' && page.clone())).verdict, /긴 요청이 막힙니다/)
+  assert.match((await check((k, init) => k === 'format' && hang(init))).verdict, /형식 지정/)
 })

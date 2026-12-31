@@ -13,7 +13,7 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
 import { createReportService } from '../server/p4/reportService.js'
-import { createTrialNarrator } from '../server/p4/trialNarrator.js'
+import { createTrialNarrator, MODEL_REASONING, schemaFor } from '../server/p4/trialNarrator.js'
 import { streamCompletion } from '../server/p4/modelStream.js'
 import { createDartCorpCodeResolver } from '../server/p4/filingText.js'
 import {
@@ -29,6 +29,7 @@ import { demoConfig, demoFetch, demoNow, demoOptions } from './report-demo.mjs'
 const HELP = `사용법:
   npm run report -- --demo                  키 없이 가상 데이터로 견본 생성
   npm run report -- --check                 키와 연결만 확인 (AI 호출 없음)
+  npm run report -- --check-ai              AI 호출이 어디서 막히는지 점검 (몇십 원)
   npm run report -- 005930 "투자 관점"       한국 종목
   npm run report -- NVDA "투자 관점"         미국 종목
 옵션: --lang ko|en|ja|ar   --no-web (뉴스·비슷한 회사 제외)`
@@ -43,6 +44,7 @@ export function parseArgs(argv) {
     const a = argv[i]
     if (a === '--demo') return demoOptions
     if (a === '--check') opts.check = true
+    else if (a === '--check-ai') opts.checkAi = opts.check = true
     else if (a === '--no-web') opts.web = false
     else if (a === '--lang') opts.locale = argv[++i]
     else if (a.startsWith('--')) throw new Error('ERR_USAGE')
@@ -224,6 +226,91 @@ export async function checkKeys({ config, fetchImpl }) {
   ])
 }
 
+// Separate "the AI is slow" from "the network holds the request" with small
+// calls. The large request names a model that does not exist, so it is free.
+export async function checkAi({ config, fetchImpl, timeoutMs = 60_000 }) {
+  const call = async (name, body, stream = false) => {
+    const started = Date.now()
+    const seconds = () => Number(((Date.now() - started) / 1000).toFixed(1))
+    let first = null
+    try {
+      const res = await fetchImpl('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(timeoutMs),
+        headers: {
+          Authorization: 'Bearer ' + config.openrouter,
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ stream, ...body })
+      })
+      let text = ''
+      const decoder = new TextDecoder()
+      for await (const part of res.body) {
+        first ??= seconds()
+        text += decoder.decode(part, { stream: true })
+      }
+      const type = res.headers.get('content-type') || ''
+      const genuine = /json|event-stream/i.test(type)
+      const failure = genuine && !stream ? JSON.parse(text).error?.message : null
+      return { name, status: res.status, genuine, failure, first, seconds: seconds() }
+    } catch (error) {
+      return {
+        name,
+        status: null,
+        timeout: error?.name === 'TimeoutError',
+        failure: error?.cause?.code || error?.name,
+        first,
+        seconds: seconds()
+      }
+    }
+  }
+  const ask = {
+    model: config.model,
+    max_tokens: 1500,
+    reasoning: { ...MODEL_REASONING },
+    usage: { include: true },
+    messages: [{ role: 'user', content: 'Reply with one word: OK' }]
+  }
+  const small = await call('짧은 질문', ask)
+  const large = await call('긴 요청 보내기', {
+    model: 'stock-peek/connection-test',
+    max_tokens: 1,
+    messages: [{ role: 'user', content: '연결 확인용 문장입니다. '.repeat(3500) }]
+  })
+  const stream = await call('조금씩 받기', ask, true)
+  const format = await call('리포트 형식 지정', {
+    ...ask,
+    max_tokens: 4000,
+    provider: { require_parameters: true },
+    response_format: {
+      type: 'json_schema',
+      json_schema: { name: 'stock_peek_trial', strict: true, schema: schemaFor('ko') }
+    },
+    messages: [{ role: 'user', content: 'Fill every field with the shortest possible value.' }]
+  })
+  const good = (r) => r.genuine && r.status === 200 && !r.failure
+  const reached = (r) => r.genuine && r.status >= 400 && r.status < 500
+  const rows = [
+    { ...small, ok: good(small) },
+    { ...large, ok: reached(large) },
+    { ...stream, ok: good(stream) },
+    { ...format, ok: good(format) }
+  ]
+  const verdict = !rows[0].ok
+    ? small.status >= 400 && small.genuine
+      ? 'OpenRouter가 요청을 거절했습니다. 위 문구를 확인하세요.'
+      : '짧은 AI 질문도 안 됩니다. 이 네트워크가 AI 호출을 막고 있을 가능성이 큽니다. 다른 네트워크의 개인 PC에서 실행하세요.'
+    : !rows[1].ok
+      ? '짧은 요청은 되는데 긴 요청이 막힙니다. 이 네트워크의 전송 검사 때문일 가능성이 큽니다. 다른 네트워크의 개인 PC에서 실행하세요.'
+      : !rows[3].ok
+        ? '연결은 정상이고, 리포트 형식 지정에서 문제가 생깁니다. 코드를 고쳐야 합니다.'
+        : !rows[2].ok
+          ? '한 번에 받기는 되는데 조금씩 받기가 막힙니다. 코드에서 받는 방식을 바꿔야 합니다.'
+          : '네 가지 모두 정상입니다. 실제 리포트의 긴 내용에서 걸리는 문제입니다.'
+  return { rows, verdict }
+}
+
 export async function generateReport({
   options,
   config,
@@ -358,6 +445,21 @@ async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (!options.demo && existsSync('.env')) process.loadEnvFile('.env')
   const config = options.demo ? demoConfig : configFrom(process.env)
+  if (options.checkAi) {
+    out('AI 호출을 네 가지로 나눠 점검합니다. 길면 4분 걸립니다.')
+    const { rows, verdict } = await checkAi({ config, fetchImpl: fetch })
+    for (const r of rows)
+      out(
+        `${r.ok ? 'OK  ' : '실패'} ${r.name}: ${r.seconds}초` +
+          (r.first != null ? `, 첫 응답 ${r.first}초` : ', 응답 없음') +
+          (r.status ? `, HTTP ${r.status}` : '') +
+          (r.genuine === false ? ', OpenRouter가 아닌 응답' : '') +
+          (r.failure && !r.ok ? ', ' + r.failure.replace(/sk-or-\S+/g, '[key]').slice(0, 200) : '')
+      )
+    out('판단: ' + verdict)
+    if (rows.some((r) => !r.ok)) process.exitCode = 1
+    return
+  }
   if (options.check) {
     const rows = await checkKeys({ config, fetchImpl: fetch })
     for (const r of rows) out(`${r.ok ? 'OK  ' : '실패'} ${r.name}: ${r.detail}`)

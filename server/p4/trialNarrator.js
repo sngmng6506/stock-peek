@@ -19,7 +19,7 @@ const obj = (properties, required = Object.keys(properties)) => ({
 // Includes thinking tokens, which current Claude models always use.
 export const MODEL_MAX_TOKENS = 8000
 export const MODEL_REASONING = Object.freeze({ effort: 'low', exclude: true })
-const schemaFor = (locale) => {
+export const schemaFor = (locale) => {
   // Korean and Japanese say more per character and take more room on the page.
   const density = { ko: 0.6, ja: 0.5 }[locale] || 1
   const str = (max, purpose = '') => ({
