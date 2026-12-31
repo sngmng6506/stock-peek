@@ -25,6 +25,7 @@ import WelcomeModal from './components/WelcomeModal'
 import HoldingEditModal from './components/HoldingEditModal'
 import PriceAlertModal from './components/PriceAlertModal'
 import AiAnalysisModal from './components/AiAnalysisModal'
+import UpdateNotice from './components/UpdateNotice'
 import { useI18n } from './i18n'
 import { marketOrder } from '../../shared/markets.js'
 
@@ -114,6 +115,7 @@ function App() {
   const panelRef = useRef(null)
   const cardsRef = useRef(null)
   const cardsInnerRef = useRef(null)
+  const noticeRef = useRef(null)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -166,7 +168,8 @@ function App() {
       const header = panel.querySelector('.panel-header')
       const headerH = header ? header.offsetHeight : 0
       const innerH = inner.offsetHeight
-      let total = headerH + innerH + cardsPadding + borderCompensation
+      const noticeH = noticeRef.current?.offsetHeight || 0
+      let total = headerH + noticeH + innerH + cardsPadding + borderCompensation
 
       const modal = panel.querySelector('.modal')
       if (modal) {
@@ -186,6 +189,7 @@ function App() {
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(inner)
+    if (noticeRef.current) ro.observe(noticeRef.current)
     const modal = panel.querySelector('.modal')
     if (modal) {
       ro.observe(modal)
@@ -327,6 +331,10 @@ function App() {
             </button>
           </div>
         </header>
+
+        <div className="panel-notice" ref={noticeRef}>
+          <UpdateNotice />
+        </div>
 
         {showHelp && (
           <div className="help-popover">

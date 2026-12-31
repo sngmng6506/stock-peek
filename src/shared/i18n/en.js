@@ -127,6 +127,8 @@ export default {
   'settings.contact': 'Contact',
   'settings.contactTitle': 'Send an email',
   'settings.language': 'Language',
+  'app.updateReady': 'New version v{v} · Update',
+  'app.updateDownload': 'New version v{v} · Download',
   'settings.updateReady': 'Downloaded — click to restart',
   'settings.updateDownloading': 'Downloading…',
   'settings.updateManual': 'New version — click to download',

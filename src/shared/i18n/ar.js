@@ -126,6 +126,8 @@ export default {
   'settings.contact': 'تواصل',
   'settings.contactTitle': 'إرسال بريد إلكتروني',
   'settings.language': 'اللغة',
+  'app.updateReady': 'إصدار جديد v{v} · تحديث',
+  'app.updateDownload': 'إصدار جديد v{v} · تنزيل',
   'settings.updateReady': 'تم التنزيل — انقر لإعادة التشغيل',
   'settings.updateDownloading': 'جارٍ التنزيل…',
   'settings.updateManual': 'إصدار جديد — انقر للتنزيل',

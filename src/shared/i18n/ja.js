@@ -127,6 +127,8 @@ export default {
   'settings.contact': 'お問い合わせ',
   'settings.contactTitle': 'メールで問い合わせる',
   'settings.language': '言語',
+  'app.updateReady': '新バージョン v{v} · 更新',
+  'app.updateDownload': '新バージョン v{v} · ダウンロード',
   'settings.updateReady': 'ダウンロード完了 — クリックで再起動',
   'settings.updateDownloading': 'ダウンロード中…',
   'settings.updateManual': '新しいバージョン — クリックでダウンロード',
