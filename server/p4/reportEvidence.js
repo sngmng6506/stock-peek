@@ -116,6 +116,7 @@ export function createReportEvidenceCollector({
   dartApiKey,
   dartCorpMap = {},
   secUserAgent,
+  cache = null,
   secCikMap = {}
 }) {
   if (typeof fetchJson !== 'function' || typeof fetchImpl !== 'function') return fail()
@@ -138,6 +139,51 @@ export function createReportEvidenceCollector({
     dartCorpMap
   })
   const documents = createFilingTextProvider({ fetchImpl, dartApiKey, secUserAgent })
+  // Always refresh the official filing list before reusing public data.
+  // Separate text and financial entries so a failed period is never frozen.
+  async function reuse(identity, ttl, load, valid) {
+    if (!cache) return load()
+    let key
+    try {
+      const hash = await crypto.subtle.digest(
+        'SHA-256',
+        new TextEncoder().encode(JSON.stringify(identity))
+      )
+      key =
+        'https://stock-peek.invalid/official-v1/' +
+        Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, '0')).join('')
+      const hit = await cache.match(key)
+      if (hit) {
+        const { saved, value } = await hit.json()
+        const age = Date.now() - saved
+        if (age >= 0 && age < ttl * 1000 && valid(value)) return value
+      }
+    } catch {
+      /* Continue with official source. */
+    }
+    const value = await load()
+    if (key && valid(value)) {
+      try {
+        await cache.put(
+          key,
+          Response.json(
+            { saved: Date.now(), value },
+            { headers: { 'Cache-Control': 'public, max-age=' + ttl } }
+          )
+        )
+      } catch {
+        /* best effort */
+      }
+    }
+    return value
+  }
+  const documentFor = (f) =>
+    reuse(
+      ['document', f.id, f.url, f.title, f.publishedAt],
+      86400,
+      () => documents.collect(f),
+      (d) => d?.id === f.id && d.url === f.url && typeof d.text === 'string' && d.text.length > 0
+    )
   async function prepare(stock, since, asOf) {
     let resolvedMap = dartCorpMap
     if (stock.market === 'KR') {
@@ -154,13 +200,30 @@ export function createReportEvidenceCollector({
       dartCorpMap: resolvedMap,
       secUserAgent
     })
-    const series = createOfficialSeriesProvider({
+    const provider = createOfficialSeriesProvider({
       fetchJson: boundedJson,
       dartApiKey,
       dartCorpMap: resolvedMap,
       secUserAgent,
       secCikMap
     })
+    const series = {
+      collect: (ticker, filings, opts) =>
+        reuse(
+          [
+            'series',
+            ticker.market,
+            ticker.symbol,
+            resolvedMap[ticker.symbol],
+            opts.asOf.slice(0, 10),
+            opts.locale,
+            filings.map((f) => [f.id, f.title, f.url, f.publishedAt, f.reportDate])
+          ],
+          3600,
+          () => provider.collect(ticker, filings, opts),
+          (r) => Array.isArray(r?.facts) && r.facts.length > 0 && r.issues?.length === 0
+        )
+    }
     const offset = stock.market === 'KR' ? 9 * 3600000 : 0
     const asMs = Date.parse(asOf),
       sinceMs = Date.parse(since)
@@ -269,25 +332,35 @@ export function createReportEvidenceCollector({
         fullText = new Map()
       if (chosen.some((f) => Date.parse(f.publishedAt) < sinceMs))
         issues.push('ERR_REPORT_DATE_PRECISION')
-      for (const f of chosen) {
+      const loadDocument = async (f) => {
         let document
         // Retry only the same selected official document, never extra filings.
         for (let attempt = 0; attempt < 2 && !document; attempt++) {
           try {
-            const doc = await documents.collect(f)
-            if (doc.id !== f.id || doc.url !== f.url) return fail()
+            const doc = await documentFor(f)
+            if (doc.id !== f.id || doc.url !== f.url) return false
             document = { ...doc, precision: 'date', text: selectFilingWindow(doc.text) }
             fullText.set(f.id, doc.text)
           } catch {
             /* one retry */
           }
         }
-        if (!document) {
-          issues.push('ERR_REPORT_FILING_TEXT')
-          continue
+        return document
+      }
+      // Bound concurrent downloads and preserve selection order.
+      for (let index = 0; index < chosen.length; index += 2) {
+        const batch = chosen.slice(index, index + 2)
+        const docs = await Promise.all(batch.map(loadDocument))
+        for (const [i, f] of batch.entries()) {
+          const document = docs[i]
+          if (document === false) return fail()
+          if (!document) {
+            issues.push('ERR_REPORT_FILING_TEXT')
+            continue
+          }
+          sources.push(document)
+          accepted.push(f)
         }
-        sources.push(document)
-        accepted.push(f)
       }
       if (!sources.length) return fail()
       let company = accepted.find((f) => typeof f.company === 'string')?.company || null
@@ -316,7 +389,7 @@ export function createReportEvidenceCollector({
           changes: []
         }
         try {
-          const text = fullText.get(id) || (await documents.collect(previous)).text
+          const text = fullText.get(id) || (await documentFor(previous)).text
           comparison.changes = compareWording(fullText.get(latest.id), text)
           comparison.status = 'ok'
         } catch {

@@ -141,6 +141,21 @@ export function createFetchers(fetchImpl, onModelError = () => {}, onProgress = 
       )
       return res
     }
+    if (body?.usage) {
+      const u = body.usage
+      onProgress(
+        '  ' +
+          name(options) +
+          ' ' +
+          (Date.now() - started) +
+          'ms | tokens ' +
+          (u.prompt_tokens ?? '?') +
+          '/' +
+          (u.completion_tokens ?? '?') +
+          ' | USD ' +
+          (u.cost ?? '?')
+      )
+    }
     const choice = body?.choices?.[0]
     const problem = body?.error || choice?.error
     if (!res.ok || problem)
@@ -178,6 +193,7 @@ function configFrom(env) {
   return {
     openrouter: env.OPENROUTER_API_KEY.trim(),
     dart: env.DART_API_KEY.trim(),
+    webModel: env.REPORT_WEB_MODEL?.trim(),
     model: env.REPORT_MODEL?.trim() || 'anthropic/claude-sonnet-5.5',
     agent: env.SEC_USER_AGENT?.trim() || 'StockPeek/1.0 (sngmng6506@gmail.com)',
     maxCallMicroUsd: Math.ceil(maxCallUsd * 1_000_000)
@@ -322,6 +338,7 @@ export async function generateReport({
   const { official, fetchJson, model } = createFetchers(fetchImpl, onModelError, onProgress)
   const ledger = createMemoryLedger(config.maxCallMicroUsd, 2 + (options.web ? WEB_CALLS : 0))
   const collector = createReportEvidenceCollector({
+    cache: config.publicCache,
     fetchJson,
     fetchImpl: official,
     dartApiKey: config.dart,
@@ -345,7 +362,8 @@ export async function generateReport({
     ? createWebContextProvider({
         fetchImpl: model,
         apiKey: config.openrouter,
-        model: config.model,
+        cache: config.publicCache,
+        model: config.webModel || config.model,
         snapshot: collector.snapshot,
         lookup: createOfficialCompanyLookup({
           fetchJson,
@@ -359,11 +377,22 @@ export async function generateReport({
         })
       })
     : null
+  const timed = async (label, task) => {
+    const start = Date.now()
+    try {
+      return await task()
+    } finally {
+      onProgress?.(label + ' ' + (Date.now() - start) + 'ms')
+    }
+  }
   const service = createReportService({
-    collector,
+    collector: { collect: (...args) => timed('공시·재무', () => collector.collect(...args)) },
     narrate,
     ledger,
-    webContext,
+    webContext: webContext && {
+      ...webContext,
+      collect: (args) => timed('웹·경쟁사', () => webContext.collect(args))
+    },
     ...(now ? { now } : {})
   })
   const body = buildTrialBody({

@@ -54,6 +54,9 @@ function configuration(env) {
     !env.DART_API_KEY.trim() ||
     typeof env.SEC_USER_AGENT !== 'string' ||
     !env.SEC_USER_AGENT.includes('@') ||
+    (env.REPORT_WEB_MODEL !== undefined &&
+      (typeof env.REPORT_WEB_MODEL !== 'string' ||
+        !/^[a-zA-Z0-9_.:-]+\/[a-zA-Z0-9_.:-]+$/.test(env.REPORT_WEB_MODEL))) ||
     typeof env.REPORT_MODEL !== 'string' ||
     !/^[a-zA-Z0-9_.:-]+\/[a-zA-Z0-9_.:-]+$/.test(env.REPORT_MODEL)
   )
@@ -294,7 +297,16 @@ export function createReportApi({
       const body = await jsonBody(request)
       const official = officialFetch(fetchImpl)
       const fetchJson = (url, opts) => readBoundedJson(official, url, opts)
+      let cache = null
+      if (env.REPORT_PUBLIC_CACHE !== '0' && globalThis.caches?.open) {
+        try {
+          cache = await globalThis.caches.open('stock-peek-public-v1')
+        } catch {
+          /* unavailable */
+        }
+      }
       const collector = collectorFactory({
+        cache,
         fetchJson,
         fetchImpl: official,
         dartApiKey: env.DART_API_KEY,
@@ -307,11 +319,13 @@ export function createReportApi({
         apiKey: env.OPENROUTER_API_KEY,
         model: env.REPORT_MODEL
       })
+      const webModel = env.REPORT_WEB_MODEL || env.REPORT_MODEL
       const webContext = config.webEnabled
         ? webFactory({
-            fetchImpl: modelFetch,
+            cache,
+            fetchImpl: cappedModelFetch(fetchImpl, config, webModel),
             apiKey: env.OPENROUTER_API_KEY,
-            model: env.REPORT_MODEL,
+            model: webModel,
             snapshot: collector.snapshot,
             lookup: createOfficialCompanyLookup({
               fetchJson,

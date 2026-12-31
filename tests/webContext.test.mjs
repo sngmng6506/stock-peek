@@ -49,9 +49,10 @@ const lookup = async (_market, symbol) =>
     TEST: { name: 'Example Corp', industry: '367' },
     RIVL: { name: 'Rival Inc', industry: '367' }
   })[symbol] || null
-function provider({ news = [newsItem], peers = [peer], options, find = lookup } = {}) {
+function provider({ cache, news = [newsItem], peers = [peer], options, find = lookup } = {}) {
   const sent = []
   const web = createWebContextProvider({
+    cache,
     apiKey: 'offline',
     model: 'offline/test',
     lookup: find,
@@ -343,4 +344,119 @@ test('local command explains each AI failure without exposing the key', async ()
   )
   assert.match(upstream, /HTTP 401: bad key \[key\]/)
   assert.doesNotMatch(upstream, /secret/)
+})
+
+test('public search cache reuses citations, isolates language and charges only misses', async () => {
+  const entries = new Map()
+  const cache = {
+    match: async (key) => entries.get(key)?.clone(),
+    put: async (key, value) => entries.set(key, value)
+  }
+  const { web, sent } = provider({ cache })
+  const first = await collect(web)
+  assert.deepEqual(first.charges, [0.01, 0.01])
+  assert.deepEqual([...entries.values()].map((v) => v.headers.get('cache-control')).sort(), [
+    'public, max-age=3600',
+    'public, max-age=604800'
+  ])
+  const second = await collect(provider({ cache }).web)
+  assert.deepEqual(second.context, first.context)
+  assert.deepEqual(second.charges, [0, 0])
+  await web.collect({ stock, company: 'Example Corp', locale: 'ko', asOf })
+  assert.equal(sent.length, 4)
+  for (const [k, v] of entries) {
+    assert.doesNotMatch(k + (await v.clone().text()), /Bearer|offline|Revenue will grow/)
+    const data = await v.json()
+    entries.set(k, Response.json({ ...data, saved: 0 }))
+  }
+  assert.deepEqual((await collect(web)).charges, first.charges)
+})
+
+test('cache failure does not retry or discard paid searches', async () => {
+  const down = async () => {
+    throw Error('cache unavailable')
+  }
+  const { web, sent } = provider({ cache: { match: down, put: down } })
+  const { context, charges } = await collect(web)
+  assert.equal(sent.length, 2)
+  assert.equal(context.news.length, 1)
+  assert.deepEqual(charges, [0.01, 0.01])
+})
+
+test('parallel web charges settle even when narration fails', async () => {
+  let started = false,
+    finished
+  const service = createReportService({
+    collector: {
+      collect: async () => ({
+        company: 'Example Corp',
+        sources: [source],
+        facts: [],
+        coverage: { status: 'ok', issues: [] }
+      })
+    },
+    narrate: async () => {
+      await Promise.resolve()
+      if (!started) throw Error('not parallel')
+      throw Object.assign(Error('failed'), { usage: { costUsd: 0.02 } })
+    },
+    ledger: {
+      maxCallMicroUsd: 100000,
+      reservedCalls: 4,
+      claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+      finish: async (_a, _b, _c, e) => {
+        finished = e
+      }
+    },
+    webContext: {
+      collect: async () => {
+        started = true
+        return { charges: [0.01, 0.01] }
+      }
+    },
+    now: () => new Date(asOf)
+  })
+  const body = buildTrialBody({
+    stock,
+    memo: { text: 'Revenue will grow' },
+    locale: 'en',
+    requestId: '7fdaf030-1c19-4bce-87a1-888888888888'
+  })
+  await assert.rejects(service('subject', body), /ERR_REPORT_GENERATION/)
+  assert.equal(finished.costMicroUsd, 40000)
+  assert.equal(finished.state, 'failed')
+})
+
+test('repeat reports refresh filing lists, share only public inputs and keep narration personal', async () => {
+  const map = new Map(),
+    urls = [],
+    models = []
+  const publicCache = {
+    match: async (key) => map.get(key)?.clone(),
+    put: async (key, res) => map.set(key, res)
+  }
+  const run = () =>
+    generateReport({
+      options: demoOptions,
+      config: { ...demoConfig, publicCache, webModel: 'offline/search' },
+      now: demoNow,
+      fetchImpl: async (url, init) => {
+        urls.push(url)
+        if (init?.body) models.push(JSON.parse(init.body).model)
+        return demoFetch(url, init)
+      }
+    })
+  const first = await run()
+  assert.equal(first.costUsd, 0.06)
+  assert.equal(models.filter((m) => m === 'offline/search').length, 2)
+  assert.ok(urls.some((u) => u.includes('/Archives/')))
+  urls.length = models.length = 0
+  const second = await run()
+  assert.deepEqual(second.result, first.result)
+  assert.equal(second.costUsd, 0.02)
+  assert.deepEqual(models, [demoConfig.model])
+  assert.ok(urls.some((u) => u.includes('/submissions/')))
+  assert.ok(!urls.some((u) => u.includes('/Archives/') || u.includes('/companyfacts/')))
+  for (const entry of map.values())
+    assert.ok(!(await entry.clone().text()).includes(demoOptions.memo))
 })

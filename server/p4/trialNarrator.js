@@ -87,7 +87,7 @@ export function selectExcerpts(raw, memo = '') {
   // A long periodic report earns more room than a short notice.
   return chunks
     .sort((a, b) => b.score - a.score || a.index - b.index)
-    .slice(0, raw.length > 15000 ? 60 : 24)
+    .slice(0, raw.length > 15000 ? 32 : 12)
     .sort((a, b) => a.index - b.index)
     .map(({ id, text }) => ({ id, text }))
 }
@@ -304,6 +304,7 @@ export function createTrialNarrator({ fetchImpl, apiKey, model, providerMaxPrice
               'Verdict reset requires a challenging driver with directly contrary evidence; if evidence is insufficient use defer. For an empty memo use defer, empty memoMarks and an empty revision. Revision is empty unless revise or reset, and rewrites the memo as a sharper testable view.',
               'Add up to two memoMarks only when a phrase is clearly grounded: a supported mark cites the evidence of a supporting driver, an uncertain mark cites a challenging driver or citations.unverified.',
               'Never invent numbers, dates, causes or future events. No buy, sell or hold recommendations, price targets, forecasts or rankings.',
+              'Supply limits alone do not contradict demand growth. Distinguish demand from shipments. In Korean avoid the phrases 비중 확대, 비중 축소, 비중 조절 even about product mix. Describe the actual product sales plan instead. ERR_REPORT_ADVICE means remove all trading language.',
               'If feedback is present, correct the indicated validation error: ERR_REPORT_NUMBER means a digit was not in its cited excerpt; ERR_REPORT_TEXT means a field was empty or too long; ERR_REPORT_CITATION means an unknown ID.',
               'Respect all length limits. Return only the JSON object.'
             ].join(' ')

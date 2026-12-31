@@ -292,84 +292,92 @@ export function createReportService({
         return result
       }
       if (evidence.coverage.status === 'no_new_filings') fail('ERR_REPORT_SOURCE')
-      let feedback = null
       let narrative
-      for (let i = 0; i < 2; i++) {
-        attempted = true
-        let response
-        try {
-          response = await narrate({
-            company,
-            locale: request.locale,
-            memo: request.memo.text,
-            sources: evidence.sources,
-            financialSources: evidence.financialSources,
-            facts: evidence.facts,
-            comparison: evidence.comparison,
-            feedback
-          })
-        } catch (error) {
-          const charged = costOf(error?.usage)
-          if (charged == null) uncertain = true
-          else {
-            cost += charged
+      let settle = async () => {}
+      let web = null
+      if (webContext) {
+        const pending = Promise.resolve()
+          .then(() =>
+            webContext.collect({
+              stock: request.stock,
+              company,
+              locale: request.locale,
+              asOf,
+              finding: bridgeStatement(profitBridge(evidence.facts), request.locale)
+            })
+          )
+          .catch(() => null)
+        settle = async () => {
+          const found = await pending
+          web = found?.context || { news: [], peers: [], issues: ['news', 'peers'] }
+          for (const usd of found?.charges || Array(webContext.calls || 2).fill(null)) {
+            const charged = costOf({ costUsd: usd })
+            cost += charged ?? ledger.maxCallMicroUsd
             if (charged > ledger.maxCallMicroUsd) {
               uncertain = true
               exceeded = true
+              fail('ERR_REPORT_COST_EXCEEDED')
             }
           }
-          throw error
-        }
-        const charged = costOf(response?.usage)
-        if (charged == null) {
-          uncertain = true
-          fail('ERR_REPORT_COST_UNKNOWN')
-        }
-        cost += charged
-        if (charged > ledger.maxCallMicroUsd) {
-          uncertain = true
-          exceeded = true
-          fail('ERR_REPORT_COST_EXCEEDED')
-        }
-        try {
-          narrative = validateTrialNarrative(response.draft, {
-            memo: request.memo.text,
-            sources: evidence.sources,
-            financialSources: evidence.financialSources,
-            facts: evidence.facts,
-            comparison: evidence.comparison
-          })
-          break
-        } catch (error) {
-          if (i === 1 || !/^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
-          feedback = error.message
         }
       }
-      if (!narrative) fail('ERR_REPORT_OUTPUT')
-      // Reference-only news and similar companies. A search failure is shown in
-      // the report and never discards a valid filing report. An unknown charge
-      // is counted at the full per-call limit.
-      let web = null
-      if (webContext) {
-        const found = await webContext
-          .collect({
-            stock: request.stock,
-            company,
-            locale: request.locale,
-            asOf,
-            finding: bridgeStatement(profitBridge(evidence.facts), request.locale)
-          })
-          .catch(() => null)
-        web = found?.context || { news: [], peers: [], issues: ['news', 'peers'] }
-        for (const usd of found?.charges || Array(webContext.calls || 2).fill(null)) {
-          const charged = costOf({ costUsd: usd })
-          cost += charged ?? ledger.maxCallMicroUsd
+      try {
+        let feedback = null
+
+        for (let i = 0; i < 2; i++) {
+          attempted = true
+          let response
+          try {
+            response = await narrate({
+              company,
+              locale: request.locale,
+              memo: request.memo.text,
+              sources: evidence.sources,
+              financialSources: evidence.financialSources,
+              facts: evidence.facts,
+              comparison: evidence.comparison,
+              feedback
+            })
+          } catch (error) {
+            const charged = costOf(error?.usage)
+            if (charged == null) uncertain = true
+            else {
+              cost += charged
+              if (charged > ledger.maxCallMicroUsd) {
+                uncertain = true
+                exceeded = true
+              }
+            }
+            throw error
+          }
+          const charged = costOf(response?.usage)
+          if (charged == null) {
+            uncertain = true
+            fail('ERR_REPORT_COST_UNKNOWN')
+          }
+          cost += charged
           if (charged > ledger.maxCallMicroUsd) {
             uncertain = true
             exceeded = true
             fail('ERR_REPORT_COST_EXCEEDED')
           }
+          try {
+            narrative = validateTrialNarrative(response.draft, {
+              memo: request.memo.text,
+              sources: evidence.sources,
+              financialSources: evidence.financialSources,
+              facts: evidence.facts,
+              comparison: evidence.comparison
+            })
+            break
+          } catch (error) {
+            if (i === 1 || !/^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
+            feedback = error.message
+          }
         }
+        if (!narrative) fail('ERR_REPORT_OUTPUT')
+      } finally {
+        await settle()
       }
       const result = {
         ...base,

@@ -111,9 +111,9 @@ export function createOfficialCompanyLookup({
   return async function lookup(market, symbol) {
     if (market === 'US') {
       if (!/^[A-Z][A-Z0-9.&-]{0,9}$/.test(symbol)) return null
-      tickers ||= await fetchJson(SEC_TICKERS, secOptions())
-      const at = (field) => tickers.fields.indexOf(field)
-      const row = tickers.data.find((r) => r[at('ticker')] === symbol)
+      const list = await (tickers ||= fetchJson(SEC_TICKERS, secOptions()))
+      const at = (field) => list.fields.indexOf(field)
+      const row = list.data.find((r) => r[at('ticker')] === symbol)
       const cik = Number(row?.[at('cik')])
       if (!Number.isSafeInteger(cik) || cik <= 0) return null
       const data = await fetchJson(
@@ -139,11 +139,73 @@ export function createOfficialCompanyLookup({
  * caller reserves the full per-call limit for unknown charges. Search failures
  * are reported in context.issues, never presented as "no news".
  */
-export function createWebContextProvider({ fetchImpl, apiKey, model, lookup, snapshot = null }) {
+export function createWebContextProvider({
+  fetchImpl,
+  apiKey,
+  model,
+  lookup,
+  snapshot = null,
+  cache = null
+}) {
   if (typeof fetchImpl !== 'function' || !apiKey || !model || typeof lookup !== 'function')
     throw new Error('ERR_MODEL_NOT_CONFIGURED')
 
-  async function search({ query, instructions, name, schema }) {
+  // Only public search arguments enter this named cache. Never cache a report,
+  // API headers, holdings, user notes, or an upstream usage record.
+  async function search(args) {
+    if (!cache) return fresh(args)
+    const ttl = args.name === 'stock_peek_news' ? 3600 : 604800
+    let key
+    try {
+      const bytes = new TextEncoder().encode(JSON.stringify([model, WEB_PLUGIN, args]))
+      const digest = await crypto.subtle.digest('SHA-256', bytes)
+      key =
+        'https://stock-peek.invalid/public-v1/' +
+        Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('')
+      const hit = await cache.match(key)
+      if (hit) {
+        const { items, citations, saved } = await hit.json()
+        const age = Date.now() - saved
+        if (
+          age >= 0 &&
+          age < ttl * 1000 &&
+          Array.isArray(items) &&
+          items.length &&
+          Array.isArray(citations)
+        )
+          return { items, cited: new Map(citations), charge: 0 }
+      }
+    } catch {
+      /* best-effort cache */
+    }
+    const result = await fresh(args)
+    if (key && result.items?.length && result.charge !== null) {
+      result.save = async () => {
+        try {
+          const data = JSON.stringify({
+            items: result.items,
+            citations: [...result.cited],
+            saved: Date.now()
+          })
+          if (data.length <= 100000)
+            await cache.put(
+              key,
+              new Response(data, {
+                headers: {
+                  'Cache-Control': 'public, max-age=' + ttl,
+                  'Content-Type': 'application/json'
+                }
+              })
+            )
+        } catch {
+          /* Cache writes cannot invalidate a paid result. */
+        }
+      }
+    }
+    return result
+  }
+
+  async function fresh({ query, instructions, name, schema }) {
     let charge = null
     try {
       const res = await fetchImpl(CHAT_URL, {
@@ -249,7 +311,8 @@ export function createWebContextProvider({ fetchImpl, apiKey, model, lookup, sna
       const peerItems = []
       if (peers.failed) issues.push('peers')
       else if (peers.items.length) {
-        const own = await lookup(stock.market, stock.symbol).catch(() => null)
+        const self = lookup(stock.market, stock.symbol).catch(() => null)
+        const candidates = []
         for (const item of peers.items) {
           const cited = peers.cited.get(canonical(item?.url))
           const mention = clean(item?.mention ?? '')
@@ -261,23 +324,34 @@ export function createWebContextProvider({ fetchImpl, apiKey, model, lookup, sna
             (item.market === stock.market && item.symbol === stock.symbol)
           )
             continue
-          let official
-          try {
-            official = await lookup(item.market, item.symbol)
-          } catch {
-            if (!issues.includes('peers')) issues.push('peers')
-            continue
-          }
-          if (!official) continue
-          peerItems.push({
-            market: item.market,
-            symbol: item.symbol,
-            name: official.name.slice(0, 60),
-            reason: item.reason,
-            url: cited.url,
-            sameIndustry:
-              item.market === stock.market && !!own?.industry && own.industry === official.industry
-          })
+          candidates.push({ item, cited })
+        }
+        const own = await self
+        for (let i = 0; i < candidates.length; i += 2) {
+          const entries = await Promise.all(
+            candidates.slice(i, i + 2).map(async ({ item, cited }) => {
+              let official
+              try {
+                official = await lookup(item.market, item.symbol)
+              } catch {
+                if (!issues.includes('peers')) issues.push('peers')
+                return null
+              }
+              if (!official) return null
+              return {
+                market: item.market,
+                symbol: item.symbol,
+                name: official.name.slice(0, 60),
+                reason: item.reason,
+                url: cited.url,
+                sameIndustry:
+                  item.market === stock.market &&
+                  !!own?.industry &&
+                  own.industry === official.industry
+              }
+            })
+          )
+          peerItems.push(...entries.filter(Boolean))
         }
         // Official industry codes come first; web-only similarity follows.
         peerItems.sort((a, b) => Number(b.sameIndustry) - Number(a.sameIndustry))
@@ -294,8 +368,13 @@ export function createWebContextProvider({ fetchImpl, apiKey, model, lookup, sna
             })
           )
       }
+      const context = normalizeWebContext({ news: newsItems, peers: peerItems, issues })
+      await Promise.all([
+        context.news.length && news.save?.(),
+        context.peers.length && peers.save?.()
+      ])
       return {
-        context: normalizeWebContext({ news: newsItems, peers: peerItems, issues }),
+        context,
         charges: [news.charge, peers.charge]
       }
     }

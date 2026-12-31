@@ -743,14 +743,19 @@ export function createOfficialSeriesProvider({
       }
       const fetchScope = async (statement) => {
         let success = 0
-        for (const f of periodic) {
-          try {
-            const part = await query(f, statement)
+        for (let i = 0; i < periodic.length; i += 2) {
+          const parts = await Promise.allSettled(
+            periodic.slice(i, i + 2).map((f) => query(f, statement))
+          )
+          for (const row of parts) {
+            if (row.status === 'rejected') {
+              issues.push('ERR_DART_FACTS_FETCH')
+              continue
+            }
+            const part = row.value
             byScope[statement].facts.push(...part.facts)
             byScope[statement].components.push(...part.components)
             success++
-          } catch {
-            issues.push('ERR_DART_FACTS_FETCH')
           }
         }
         return success
