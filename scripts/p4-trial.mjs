@@ -100,6 +100,16 @@ function fixture() {
       verdict: 'revise',
       support: [{ sourceId: 'synthetic:1', quote: 'Revenue increased.' }],
       reconsider: [{ sourceId: 'synthetic:1', quote: 'Operating income declined.' }],
+      supportNote: {
+        headline: 'Revenue is growing',
+        body: 'The filing reports higher revenue.',
+        evidence: { sourceId: 'synthetic:1', quote: 'Revenue increased.' }
+      },
+      reconsiderNote: {
+        headline: 'Profit moved the other way',
+        body: 'The filing reports lower operating income.',
+        evidence: { sourceId: 'synthetic:1', quote: 'Operating income declined.' }
+      },
       comment: 'Review the profit trend alongside revenue.',
       revision: 'Track revenue and profit together.'
     },
