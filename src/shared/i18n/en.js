@@ -1,6 +1,6 @@
 // English
 export default {
-  'ai.title': 'AI analysis setup',
+  'ai.title': 'AI analysis',
   'ai.previewOnly':
     'AI reports are not available yet. For now you can only preview, on this PC, the data that would be sent.',
   'ai.stocks': 'Stocks to analyze',

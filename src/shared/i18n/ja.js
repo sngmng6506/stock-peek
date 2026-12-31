@@ -1,6 +1,6 @@
 // 日本語
 export default {
-  'ai.title': 'AI分析の準備',
+  'ai.title': 'AI分析',
   'ai.previewOnly':
     'AIレポートはまだ準備中です。現在は送信予定のデータをこのPCで確認することだけができます。',
   'ai.stocks': '分析対象の銘柄',

@@ -1,6 +1,6 @@
 // 한국어 — 키 기준 언어. 새 키는 여기 먼저 추가하고 다른 언어에도 같은 키를 넣을 것 (npm run check:i18n).
 export default {
-  'ai.title': 'AI 분석 준비',
+  'ai.title': 'AI 분석',
   'ai.previewOnly':
     'AI 리포트는 아직 준비 중이에요. 지금은 보낼 데이터를 이 PC에서 미리 확인만 할 수 있어요.',
   'ai.stocks': '분석 대상 종목',

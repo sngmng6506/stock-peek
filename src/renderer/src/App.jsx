@@ -390,7 +390,7 @@ function App() {
           />
         )}
         {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-        {showAi && <AiAnalysisModal onClose={() => setShowAi(false)} />}
+        {showAi && <AiAnalysisModal quotes={stocks} onClose={() => setShowAi(false)} />}
         {showWelcome && <WelcomeModal onClose={() => setShowWelcome(false)} />}
         {alertStock && <PriceAlertModal stock={alertStock} onClose={() => setAlertStock(null)} />}
         {editingHolding && (
