@@ -828,7 +828,6 @@ const insightText = {
     trend: '분기 흐름',
     marginChange: '이익률 변화',
     period: '기준',
-    peerCount: '비교한 {n}곳 중 {k}곳은 1년 전보다 이익률이 올랐습니다.',
     why: '이익은 왜 변했나',
     wording: '지난 공시와 달라진 말',
     breakers: '이 관점이 틀렸다고 볼 조건',
@@ -869,7 +868,6 @@ const insightText = {
     trend: 'Quarterly trend',
     marginChange: 'Margin change',
     period: 'Period',
-    peerCount: '{k} of {n} compared companies raised their margin from a year ago.',
     why: 'Why profit changed',
     wording: 'What the filing now says differently',
     breakers: 'What would prove this view wrong',
@@ -910,7 +908,6 @@ const insightText = {
     trend: '四半期の推移',
     marginChange: '利益率の変化',
     period: '時点',
-    peerCount: '比較した{n}社のうち{k}社は1年前より利益率が上がりました。',
     why: '利益はなぜ変わったか',
     wording: '前回の開示から変わった表現',
     breakers: 'この見方が誤りと言える条件',
@@ -951,7 +948,6 @@ const insightText = {
     trend: 'مسار الأرباع',
     marginChange: 'تغير الهامش',
     period: 'الفترة',
-    peerCount: 'رفعت {k} من {n} شركات هامشها مقارنة بالعام السابق.',
     why: 'لماذا تغير الربح',
     wording: 'ما تغير في صياغة الإفصاح',
     breakers: 'ما الذي يثبت خطأ هذا المنظور',
@@ -1029,9 +1025,9 @@ function bridgeSvg(b, t, lang) {
     { label: t.now, from: 0, to: b.after, value: b.after, kind: 'total' }
   ]
   const W = 400,
-    H = 96,
-    top = 14,
-    bottom = 80
+    H = 86,
+    top = 13,
+    bottom = 71
   const lo = Math.min(0, ...steps.flatMap((s) => [s.from, s.to])),
     hi = Math.max(0, ...steps.flatMap((s) => [s.from, s.to]))
   const y = (v) => top + ((hi - v) / (hi - lo || 1)) * (bottom - top)
@@ -1080,7 +1076,7 @@ function bridgeSvg(b, t, lang) {
           esc(mark(s)) +
           '</text><text x="' +
           x +
-          '" y="92" text-anchor="middle" font-size="9" fill="#5a606b">' +
+          '" y="83" text-anchor="middle" font-size="9" fill="#5a606b">' +
           esc(s.label) +
           '</text>'
         )
@@ -1193,23 +1189,23 @@ function insightBody({
     (b ? bridgeSvg(b, t, lang) : '')
   const table =
     quarterTable(ctx.facts, lang) || '<p class="web-meta">' + esc(editorial[lang].missing) + '</p>'
-  const pair = (left, right) =>
-    '<section class="pair"><div>' + left + '</div><div>' + right + '</div></section>'
   const causes =
-    '<section class="block"><h2>' +
+    '<section class="story"><h2>' +
     esc(t.why) +
-    '</h2><div class="drivers">' +
+    '</h2>' +
+    numbers +
+    '<div class="article">' +
     drivers
       .map(
         (d) =>
-          '<div><p><b>' +
+          '<div class="item"><p><b>' +
           esc(d.headline) +
-          '</b></p><p>' +
+          '</b>' +
+          (ctx.memo && d.stance !== 'neutral' ? ' ' + tag(d.stance, t[d.stance]) : '') +
+          '</p><p>' +
           esc(d.body) +
           cite(d.evidence) +
-          (ctx.memo ? ' ' + tag(d.stance, t[d.stance]) : '') +
-          '</p>' +
-          '</div>'
+          '</p></div>'
       )
       .join('') +
     '</div></section>'
@@ -1223,7 +1219,7 @@ function insightBody({
     (value ? ' ' + esc(value) + sourceLinks(ids, [id]) : ' –') +
     '</div>'
   const said = comparison
-    ? '<section class="block"><h2>' +
+    ? '<section class="story"><h2>' +
       esc(t.wording) +
       '</h2>' +
       (comparison.status === 'unavailable' || !wording.length
@@ -1237,7 +1233,7 @@ function insightBody({
                 '<div class="change"><p><b>' +
                 esc(w.meaning) +
                 '</b> ' +
-                tag('neutral', t[c.kind]) +
+                (c.kind === 'changed' ? '' : tag('neutral', t[c.kind])) +
                 '</p><div class="quotes">' +
                 quoted(t.before, c.before, comparison.previous.id, 'was') +
                 quoted(t.after, c.after, comparison.currentId, 'is') +
@@ -1247,39 +1243,37 @@ function insightBody({
             .join('')) +
       '</section>'
     : ''
-  const wrong =
-    (breakers.length
-      ? '<h2>' +
-        esc(ctx.memo ? t.breakers : t.watch) +
-        '</h2><ol class="breakers">' +
-        breakers
-          .map(
-            (x) =>
-              '<li><b>' + esc(x.condition) + '</b><br>' + esc(x.why) + cite(x.evidence) + '</li>'
-          )
-          .join('') +
-        '</ol>'
-      : '') +
-    (n.view.unverified
-      ? '<p class="open"><b>' +
-        esc(editorial[lang].unknown) +
-        '</b> ' +
-        esc(n.view.unverified) +
-        cite(n.citations.unverified) +
-        '</p>'
-      : '')
+  const wrong = breakers.length
+    ? '<h2>' +
+      esc(ctx.memo ? t.breakers : t.watch) +
+      '</h2><ol class="breakers">' +
+      breakers
+        .map(
+          (x) => '<li><b>' + esc(x.condition) + '</b><br>' + esc(x.why) + cite(x.evidence) + '</li>'
+        )
+        .join('') +
+      '</ol>'
+    : ''
+  const open = n.view.unverified
+    ? '<p class="open"><b>' +
+      esc(editorial[lang].unknown) +
+      '</b> ' +
+      esc(n.view.unverified) +
+      cite(n.citations.unverified) +
+      '</p>'
+    : ''
   const w = webLabels[lang]
   const peers = web
     ? '<h2>' + esc(w.peers) + '</h2>' + peerBlock(web, financialSnapshot(ctx.facts), company, lang)
     : ''
   const news = web
-    ? '<section class="block"><h2>' +
+    ? '<h2>' +
       esc(w.news) +
-      ' <small>' +
-      esc(w.note) +
-      '</small></h2>' +
+      '</h2>' +
       newsBlock(web, lang) +
-      '</section>'
+      '<p class="web-meta">' +
+      esc(w.note) +
+      '</p>'
     : ''
   const terms = glossary.length
     ? '<p class="terms"><b>' +
@@ -1319,16 +1313,24 @@ function insightBody({
       )
       .join(' ') +
     '</p>'
+  const railBlock = (html, cls = '') =>
+    html ? '<section class="rail-block' + cls + '">' + html + '</section>' : ''
+  // Newspaper proportions: a wide story column and a narrow rail, about 3 to 2,
+  // with reference material in an even strip below the fold line.
   return (
-    '<p class="lead">' +
+    '<p class="deck">' +
     esc(n.summary) +
     cite(n.citations.summary) +
-    '</p>' +
-    (ctx.memo ? pair(view + details, numbers + table) : pair(numbers, table + details)) +
+    '</p><div class="paper"><main>' +
     causes +
     said +
-    (peers ? pair(wrong, peers) : wrong ? '<section class="block">' + wrong + '</section>' : '') +
-    news +
+    '</main><aside>' +
+    railBlock(view, ' boxed') +
+    railBlock(details) +
+    railBlock(table) +
+    railBlock(wrong + open) +
+    '</aside></div>' +
+    (web ? '<div class="strip"><div>' + news + '</div><div>' + peers + '</div></div>' : '') +
     terms +
     coverage +
     refs
@@ -1580,7 +1582,7 @@ const webLabels = {
   ko: {
     news: '관련 뉴스',
     peers: '함께 볼 회사',
-    note: '웹 검색 참고 자료이며 공시 근거와 판단에는 쓰지 않았습니다. 추천이 아닙니다.',
+    note: '웹 검색 참고 자료 · 공시 판단에는 쓰지 않음 · 추천 아님',
     undated: '날짜 미확인',
     none: '확인된 항목 없음',
     failed: '불러오지 못함'
@@ -1588,7 +1590,7 @@ const webLabels = {
   en: {
     news: 'Related news',
     peers: 'Similar companies',
-    note: 'Web search reference only. Not used as filing evidence or in the assessment. Not a recommendation.',
+    note: 'Web search reference · not used in the assessment · not a recommendation',
     undated: 'Date unconfirmed',
     none: 'No verified items',
     failed: 'Could not be retrieved'
@@ -1596,7 +1598,7 @@ const webLabels = {
   ja: {
     news: '関連ニュース',
     peers: '似た事業の会社',
-    note: 'ウェブ検索による参考情報で、開示の根拠や判断には使っていません。推奨ではありません。',
+    note: 'ウェブ検索の参考情報・判断には不使用・推奨ではありません',
     undated: '日付未確認',
     none: '確認できた項目なし',
     failed: '取得できませんでした'
@@ -1604,7 +1606,7 @@ const webLabels = {
   ar: {
     news: 'أخبار ذات صلة',
     peers: 'شركات مشابهة',
-    note: 'مرجع من البحث على الويب فقط، ولم يُستخدم كدليل إفصاح أو في التقييم. ليست توصية.',
+    note: 'مرجع من الويب · لم يُستخدم في التقييم · ليست توصية',
     undated: 'التاريخ غير مؤكد',
     none: 'لا توجد عناصر مؤكدة',
     failed: 'تعذر الجلب'
@@ -1719,7 +1721,7 @@ function newsBlock(web, lang) {
         '</span></p></div>'
     )
     .join('')
-  return '<div class="drivers">' + items + '</div>'
+  return items
 }
 function peerTable(web, own, company, lang) {
   const known = web.peers.filter((p) => p.metrics)
@@ -1747,13 +1749,7 @@ function peerTable(web, own, company, lang) {
     '</td><td>' +
     esc(m ? periodLabel({ period: m.end }) : '–') +
     '</td></tr>'
-  const compared = known.filter((p) => p.metrics.marginYoY != null)
-  const up = compared.filter((p) => p.metrics.marginYoY > 0).length
   return (
-    // A count of one says nothing the table does not.
-    (compared.length > 1
-      ? '<p>' + esc(t.peerCount.replace('{n}', compared.length).replace('{k}', up)) + '</p>'
-      : '') +
     '<table class="peers"><tr><th>' +
     [t.company, t.growth, t.margin, t.marginChange, t.period].map(esc).join('</th><th>') +
     '</th></tr>' +
@@ -2057,30 +2053,43 @@ export function renderTrialReport({
     'td,th{border-top:1px solid #cfd3d9;padding:3px 0;text-align:end}td:first-child,th:first-child{text-align:start}th{font-size:8pt;color:#5a606b;font-weight:400}' +
     '.personal td{font-size:9pt}.down{color:#b3261e}.glossary,.sources,.coverage{font-size:8pt;line-height:1.6;color:#5a606b}.glossary b{display:inline-block;min-width:15mm}.coverage{border-top:1px solid #cfd3d9;margin-bottom:12px;padding-top:5px}' +
     '.sources ol{padding-inline-start:16px;margin:3px 0}.sources a{color:inherit;text-decoration:underline}sup{font-size:6pt;line-height:0;color:#5a606b}a{color:inherit}' +
-    '.block,.pair{border-top:1px solid #15171c;margin-top:7px;padding-top:5px;break-inside:avoid}.block h2,.pair h2{margin:0 0 3px;font-size:11.5pt}.block h2 small{display:inline;margin-inline-start:6px}.pair{display:table;width:100%;table-layout:fixed}.pair>div{display:table-cell;vertical-align:top;width:50%;padding-inline-end:5mm}.pair>div+div{padding-inline:5mm 0;border-inline-start:1px solid #cfd3d9}.pair .mine{border:0;padding:0}.pair .memo{font-size:13.5pt;line-height:1.6;margin:3px 0}.pair .memo.long{font-size:11pt}.pair .verdict{font-size:14pt}' +
-    '.name{font-size:10.5pt;color:#15171c;margin-inline-end:6px}.finding{font-size:9.8pt;font-weight:700;line-height:1.45;margin:0}.rates{color:#5a606b;font-size:9pt;margin:1px 0}.bridge{display:block;width:100%;height:auto}.trend,.peers{font-size:8.5pt;line-height:1.4}.trend{margin-top:4px}.trend td,.trend th,.peers td,.peers th{padding:2px 0}.trend td:last-child,.peers .self td{font-weight:700}' +
-    '.drivers{display:table;width:100%;table-layout:fixed}.drivers>div{display:table-cell;vertical-align:top;padding-inline-end:4mm}.drivers>div:last-child{padding-inline-end:0}.drivers p{margin:0 0 2px;line-height:1.5}' +
+    '.mast{display:flex;justify-content:space-between;align-items:baseline;border-top:3px solid #15171c;border-bottom:1px solid #15171c;padding:4px 0 5px;font-size:8.5pt;color:#5a606b}.mast span{flex:1}.mast span:last-child{text-align:end}.mast b{font:900 15pt/1.2 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;color:#15171c}' +
+    '.headline{font-size:24pt;line-height:1.25;margin:8px 0 4px;text-wrap:balance}.deck{font-size:10.5pt;line-height:1.55;margin:0 0 7px;color:#33373f}' +
+    '.paper{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);border-top:1px solid #15171c;padding-top:8px}.paper main{padding-inline-end:5mm}.paper aside{border-inline-start:1px solid #cfd3d9;padding-inline-start:5mm}.paper h2,.strip h2{font:900 12.5pt/1.4 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;margin:0 0 4px}' +
+    '.story+.story,.rail-block+.rail-block{border-top:1px solid #15171c;margin-top:9px;padding-top:7px}.article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 5mm;margin-top:6px}.item{line-height:1.5}.item:first-child{grid-column:1/-1}.item:first-child b{font-size:10.8pt}.item+.item{border-top:1px solid #cfd3d9;padding-top:4px}.item p{margin:0 0 1px}' +
+    '.rail-block.boxed{background:#f3f4f6;padding:6px 9px}.paper .fix{font-size:11pt;line-height:1.5;margin-top:4px}.rail-block.boxed+.rail-block{border-top:0}.paper .mine{border:0;padding:0}.paper .legend span{margin-inline-start:8px}.paper .memo{font-size:12.5pt;line-height:1.55;margin:2px 0}.paper .memo.long{font-size:11pt}.paper .op,.paper .verdict,.paper .why{display:block;width:auto;margin-top:2px}.paper .verdict{font-size:15pt}' +
+    '.strip{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid #15171c;margin-top:7px;padding-top:6px}.strip>div{padding-inline-end:5mm}.strip>div+div{padding-inline:5mm 0;border-inline-start:1px solid #cfd3d9}' +
+    '.finding{font-size:10.5pt;font-weight:700;line-height:1.45;margin:0}.rates{color:#5a606b;font-size:9pt;margin:1px 0}.bridge{display:block;width:100%;height:auto}.trend,.peers{font-size:8.5pt;line-height:1.4}.trend td,.trend th,.peers td,.peers th{padding:2px 0}.trend td:last-child,.peers .self td{font-weight:700}' +
     '.tag{display:inline-block;font-size:7.5pt;font-weight:400;line-height:1.5;padding:0 5px;border:1px solid #8b929e;border-radius:3px;color:#5a606b}.tag-supports{border-color:#1f4fd1;color:#1f4fd1}.tag-challenges{border-color:#b3261e;color:#b3261e}' +
     '.change{margin-top:5px;break-inside:avoid}.change:first-of-type{margin-top:0}.change p{margin:0 0 2px}.quotes{display:table;width:100%;table-layout:fixed;border-spacing:0}.quotes>div{display:table-cell;width:50%;font-size:8.8pt;line-height:1.5;padding:0 5mm 0 8px;border-inline-start:2px solid #cfd3d9}.quotes .is{border-color:#15171c;padding-inline-end:0}.quotes .was{color:#5a606b}' +
-    '.breakers{margin:2px 0;padding-inline-start:16px;line-height:1.5}.breakers li{margin-top:2px}.open{margin-top:5px;line-height:1.5}.news{margin:3px 0 0;font-size:8.8pt;line-height:1.5}.pair .peers+.news{margin-top:5px}.terms{border-top:1px solid #15171c;margin:7px 0 0;padding-top:5px;font-size:8.8pt;line-height:1.55}.terms span{margin-inline-end:9px}h1.tight{font-size:20pt;margin:7px 0 4px}h1.tight+.lead{margin:0}' +
+    '.breakers{margin:2px 0;padding-inline-start:16px;line-height:1.5}.breakers li{margin-top:2px}.open{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:5px;line-height:1.5}.news{margin:3px 0 0;font-size:8.8pt;line-height:1.5}.peers+.news{margin-top:5px}.terms{border-top:1px solid #15171c;margin:7px 0 0;padding-top:5px;font-size:8.8pt;line-height:1.55}.terms span{margin-inline-end:9px}' +
     '.refs{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:4px;font-size:8pt;line-height:1.5;color:#5a606b}.refs span{margin-inline-end:6px}.refs a{text-decoration:underline}' +
     '.web{border-top:1px solid #15171c;margin-top:12px;padding-top:6px;font-size:8.8pt;line-height:1.5;break-inside:avoid}.web-columns{display:table;width:100%;table-layout:fixed}.web-columns>div{display:table-cell;vertical-align:top;width:50%}.web-columns>div+div{padding-inline-start:6mm}.web h3{font-size:10pt;margin:0 0 2px}.web-meta{font-size:8pt;color:#5a606b}' +
     // Malgun Gothic is wider than the fonts this layout was measured with.
     (n.insight ? 'html[lang=ko] body,html[lang=ja] body{letter-spacing:-.025em}' : '') +
     'html[lang=ar] body,html[lang=ar] h1,html[lang=ar] .memo{font-family:"Noto Naskh Arabic","Noto Sans Arabic",serif}' +
-    '</style></head><body><div class="top"><span>' +
-    (n.insight ? '<b class="name">' + esc(text(company, 100)) + '</b> ' : '') +
-    esc(e.report) +
-    '</span><span>' +
-    esc(n.insight ? text(asOf, 40).slice(0, 10) : text(asOf, 40)) +
-    '</span></div>' +
-    (n.insight ? '' : '<div class="company">' + esc(text(company, 100)) + '</div>') +
-    '<h1' +
-    (n.insight ? ' class="tight"' : '') +
-    '>' +
-    esc(n.title) +
-    cite(n.citations.title) +
-    '</h1>' +
+    '</style></head><body>' +
+    (n.insight
+      ? '<header class="mast"><span>' +
+        esc(text(asOf, 40).slice(0, 10)) +
+        '</span><b>' +
+        esc(e.report) +
+        '</b><span>' +
+        esc(text(company, 100)) +
+        '</span></header><h1 class="headline">' +
+        esc(n.title) +
+        cite(n.citations.title) +
+        '</h1>'
+      : '<div class="top"><span>' +
+        esc(e.report) +
+        '</span><span>' +
+        esc(text(asOf, 40)) +
+        '</span></div><div class="company">' +
+        esc(text(company, 100)) +
+        '</div><h1>' +
+        esc(n.title) +
+        cite(n.citations.title) +
+        '</h1>') +
     body +
     '</body></html>'
   )
