@@ -9,17 +9,34 @@ if (!out) {
 } else {
   const sources = [
     {
-      id: 'demo',
-      title: '가상 공시 예시 (실제 공시가 아닙니다)',
+      id: 'ad',
+      title: '가상 공시 · 광고 사업 설명',
       url: 'https://dart.fss.or.kr/',
       publishedAt: '2026-11-15',
-      text: '매출은 늘었지만 영업이익은 줄었다. 회사는 비용 증가를 이익 감소의 배경으로 설명했다. 광고 부문만의 영업이익은 이 자료에 없다.'
+      text: '검색광고 매출은 늘었다. 회사는 광고 노출 확대를 매출 증가의 배경으로 설명했다. 검색광고 부문의 별도 영업이익은 이 공시에 제시되지 않았다.'
+    },
+    {
+      id: 'results',
+      title: '가상 공시 · 분기 실적 설명',
+      url: 'https://dart.fss.or.kr/',
+      publishedAt: '2026-11-15',
+      text: '전체 영업이익은 전년 같은 분기보다 줄었다. 회사는 데이터센터 감가상각비와 인건비 증가를 이익 감소의 배경으로 설명했다.'
     }
   ]
-  const q = (quote) => ({ sourceId: 'demo', quote })
-  const observed = q('매출은 늘었지만 영업이익은 줄었다.')
-  const explanation = q('회사는 비용 증가를 이익 감소의 배경으로 설명했다.')
-  const unknown = q('광고 부문만의 영업이익은 이 자료에 없다.')
+  const q = (sourceId, quote) => ({ sourceId, quote })
+  const observed = q(
+    'ad',
+    '검색광고 매출은 늘었다. 회사는 광고 노출 확대를 매출 증가의 배경으로 설명했다.'
+  )
+  const explanation = q(
+    'results',
+    '전체 영업이익은 전년 같은 분기보다 줄었다. 회사는 데이터센터 감가상각비와 인건비 증가를 이익 감소의 배경으로 설명했다.'
+  )
+  const costs = q(
+    'results',
+    '회사는 데이터센터 감가상각비와 인건비 증가를 이익 감소의 배경으로 설명했다.'
+  )
+  const unknown = q('ad', '검색광고 부문의 별도 영업이익은 이 공시에 제시되지 않았다.')
   const periods = ['3Q25', '4Q25', '1Q26', '2Q26', '3Q26']
   const starts = ['2025-07-01', '2025-10-01', '2026-01-01', '2026-04-01', '2026-07-01']
   const ends = ['2025-09-30', '2025-12-31', '2026-03-31', '2026-06-30', '2026-09-30']
@@ -27,10 +44,12 @@ if (!out) {
     ...[31000, 32500, 33800, 35200, 36500].map((v, i) => ({
       id: 'r' + i,
       label: '매출액',
+      metric: 'revenue',
+      scope: 'CFS',
       period: periods[i],
       value: v * 100000000,
       unit: 'KRW',
-      sourceId: 'demo',
+      sourceId: 'results',
       basis: 'quarter',
       start: starts[i],
       end: ends[i]
@@ -38,57 +57,79 @@ if (!out) {
     ...[5200, 5500, 5100, 4700, 4200].map((v, i) => ({
       id: 'p' + i,
       label: '영업이익',
+      metric: 'operatingIncome',
+      scope: 'CFS',
       period: periods[i],
       value: v * 100000000,
       unit: 'KRW',
-      sourceId: 'demo',
+      sourceId: 'results',
       basis: 'quarter',
       start: starts[i],
       end: ends[i]
     }))
   ]
   const narrative = {
-    title: '매출은 늘었지만 영업이익은 감소',
-    summary: '매출은 늘었지만 영업이익은 줄었다. 회사는 비용 증가를 이익 감소의 배경으로 설명했다.',
+    title: '검색광고는 성장했지만 이익은 감소',
+    summary:
+      '검색광고 매출은 늘었지만 전체 영업이익은 줄었다. 회사는 비용 증가를 이익 감소의 배경으로 설명했다.',
     view: {
       verdict: 'revise',
-      comment: '매출 증가만으로 이익 증가까지 확인할 수 없어 관점을 일부 보완한다.',
-      unverified: '광고 사업만의 이익 변화는 제공된 자료에서 확인되지 않는다.',
+      comment: '광고 매출 증가와 달리 전체 이익 개선은 아직 확인되지 않는다.',
+      unverified: '검색광고만의 영업이익은 제공된 공시에서 확인되지 않는다.',
       support: [observed],
-      reconsider: [explanation],
-      revision: '매출 성장과 이익 회복을 따로 확인한다.'
+      reconsider: [explanation, costs],
+      supportNote: {
+        headline: '검색광고 매출 증가는 확인',
+        body: '회사는 광고 노출 확대를 매출 증가의 배경으로 들었다. 매출이 늘 것이라는 관점과 부합하지만, 이익 개선까지 보여주지는 않는다.',
+        evidence: observed
+      },
+      reconsiderNote: {
+        headline: '전체 이익은 비용과 함께 점검',
+        body: '전체 영업이익은 전년보다 줄었다. 회사는 감가상각비와 인건비 증가를 배경으로 설명했다. 광고 매출 증가가 이익으로 이어졌는지는 별도로 확인해야 한다.',
+        evidence: explanation
+      },
+      memoMarks: [
+        { text: '검색광고 매출이 늘었다', kind: 'supported', evidence: observed },
+        { text: '전체 영업이익 개선', kind: 'uncertain', evidence: explanation }
+      ],
+      revision: '광고 매출과 전체 이익의 변화를 따로 확인한다.'
     },
     checkpoints: [
       {
         when: '다음 실적 발표',
-        check: '영업이익은 회복되는가?',
-        meaning: '회복되면 이익 증가 전제를 다시 점검한다.',
-        evidence: observed
+        check: '전체 이익은 회복되는가?',
+        meaning: '매출 성장과 비용 변화를 함께 확인한다.',
+        evidence: costs
+      },
+      {
+        when: '부문별 공시',
+        check: '광고 이익이 공개되는가?',
+        meaning: '공개되면 광고 성장의 수익성을 점검한다.',
+        evidence: unknown
       }
     ],
-    conclusion: '매출 증가와 이익 회복은 나누어 확인한다.',
+    conclusion: '광고 매출 성장은 확인됐지만 이익 개선은 더 지켜본다.',
     citations: {
-      title: observed,
-      summary: explanation,
-      comment: observed,
-      revision: observed,
+      title: explanation,
+      summary: observed,
+      comment: explanation,
+      revision: explanation,
       unverified: unknown,
-      conclusion: observed
+      conclusion: explanation
     }
   }
   const html = renderTrialReport({
     company: '예시기업 A · 가상 데이터',
     asOf: '2026-12-31',
     locale: 'ko',
-    memo: '매출과 광고 사업의 이익이 함께 늘 것이다.',
+    memo: '검색광고 매출이 늘었다. 이 흐름이 전체 영업이익 개선으로 이어질 것이다.',
     localContext: {
       quantity: '10주',
       avgPrice: '162,000원',
       observedSince: '2026. 10. 3',
-      memoMarks: [
-        { text: '매출', kind: 'supported' },
-        { text: '광고 사업의 이익', kind: 'uncertain' }
-      ],
+      version: 'v2',
+      memoDate: '2026-12-01',
+      latestVersion: 'v3',
       history: [
         {
           version: 'v1',

@@ -151,3 +151,27 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 | `views:save`    | invoke | `{ market, symbol, versions }` | 저장된 버전 목록                                 | `ERR_NOT_FOUND`, `ERR_VIEW_TEXT`, `ERR_VIEW_DATE`, `ERR_VIEW_LIMIT`. 지난 버전은 날짜만 반영              |
 | `backup:export` | invoke | —                              | `{status:'saved'\|'cancelled'}`                  | `ERR_BACKUP_SAVE`. 보유정보와 메모가 암호화 없이 들어감                                                   |
 | `backup:import` | invoke | —                              | `{status:'imported'\|'cancelled', count?}`       | `ERR_BACKUP_FILE`. 전체 검증 후 확인을 받고 합침. 종목은 지우지 않고, 겹치는 수량·평단가는 파일 값을 사용 |
+
+## 공시 기반 AI 리포트 (v3)
+
+기존 P5 보관 리포트와 v3 리포트는 별도로 읽는다. v3 요청은 선택한 종목과
+관점 텍스트만 전송한다. 보유 수량·평단가·이전 관점은 메인 프로세스에서만
+PDF에 합친다. 초대 토큰은 OS 암호 저장소로 보호하고 렌더러에 반환하지 않는다.
+
+| 채널                                        | 방식            | 입력 / 결과                                         |
+| ------------------------------------------- | --------------- | --------------------------------------------------- |
+| `ai:get-context`                            | invoke          | 지원 종목·관점 버전·활성화 상태·진행 상태           |
+| `ai:activate`                               | invoke          | 초대 코드 / 활성화 상태                             |
+| `ai:reset-session`                          | invoke          | 로컬 초대 세션 초기화. 실행·미확정 요청 중에는 거부 |
+| `ai:run`                                    | invoke          | 선택한 종목·버전·동의 / 진행 결과                   |
+| `ai:get-progress`, `ai:ack-results`         | invoke          | 진행 상태 조회·읽음 처리                            |
+| `ai:trial-progress`                         | main → renderer | 진행 상태 변경                                      |
+| `ai:abandon-pending`, `ai:reset-checkpoint` | invoke          | 종목 키 / 미확정 요청 포기·조회 기준 시점 초기화    |
+| `ai:open-sample`                            | invoke          | 현재 언어의 오프라인 가상 견본 열기                 |
+| `ai:list-reports`, `ai:open-report`         | invoke          | 목록 조회 / ID로 로컬 리포트 열기                   |
+| `ai:save-pdf`, `ai:delete-report`           | invoke          | ID / PDF 저장 또는 로컬 기록 삭제                   |
+| `ai:apply-revision`                         | invoke          | ID / 제안한 관점 수정안을 새 버전으로 반영          |
+
+실행 중 오류는 미확정 요청 ID를 유지한다. 재시도 전 새 요청으로 포기하면
+추가 비용이 생길 수 있으므로 사용자 확인을 받는다. 실제 서비스 활성화 조건은
+`docs/report-beta-operations.md`를 따른다.

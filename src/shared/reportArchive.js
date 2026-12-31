@@ -11,8 +11,11 @@ function isEntry(entry) {
     typeof entry === 'object' &&
     ID_PATTERN.test(entry.id) &&
     typeof entry.createdAt === 'string' &&
-    entry.report?.schemaVersion === 1 &&
-    Array.isArray(entry.report.stocks)
+    ((entry.report?.schemaVersion === 1 && Array.isArray(entry.report.stocks)) ||
+      (entry.report?.schemaVersion === 3 &&
+        entry.report.status === 'generated_unbilled' &&
+        typeof entry.report.stock?.key === 'string' &&
+        typeof entry.report.narrative?.title === 'string'))
   )
 }
 
@@ -21,9 +24,16 @@ export function summarizeEntry(entry) {
     id: entry.id,
     createdAt: entry.createdAt,
     asOf: entry.report.asOf,
-    stocks: entry.report.stocks.map((s) => s.key),
+    stocks:
+      entry.report.schemaVersion === 3
+        ? [entry.report.stock.key]
+        : entry.report.stocks.map((s) => s.key),
     noNewEvents: entry.report.noNewEvents === true,
-    summary: entry.report.summary
+    canApplyRevision:
+      entry.report.schemaVersion === 3 &&
+      ['revise', 'reset'].includes(entry.report.narrative?.view?.verdict) &&
+      !!entry.report.narrative?.view?.revision,
+    summary: entry.report.schemaVersion === 3 ? entry.report.narrative.title : entry.report.summary
   }
 }
 
@@ -53,6 +63,12 @@ export function createReportArchive({
     return entry
   }
   function add(report) {
+    // A crash after saving but before marking the request complete can replay
+    // the same result. Keep just one local snapshot for that request.
+    if (report?.schemaVersion === 3 && report.requestId) {
+      const previous = load().find((e) => e.report?.requestId === report.requestId)
+      if (previous) return previous
+    }
     const entry = { id: makeId(), createdAt: now(), report }
     if (!isEntry(entry)) throw new Error('ERR_REPORT_ARCHIVE')
     // Newest first; oldest snapshots fall off once the local limit is reached.

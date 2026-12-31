@@ -43,13 +43,21 @@ import {
 } from './watchlist.js'
 import { getProvider } from './markets/index.js'
 import { alerts } from './alertStore.js'
-import { thesis } from './thesisStore.js'
 import { views } from './viewStore.js'
 import { BACKUP_MAX_BYTES, createBackup, parseBackup } from '../shared/backup.js'
-import { buildPersonalizedPreview } from '../shared/personalizedPreview.js'
-import { normalizeThesis } from '../shared/thesisModel.js'
-import { ANALYSIS_MARKETS, analysisConfigFromEnv, requestAnalysis } from '../shared/reportClient.js'
 import { renderReportHtml } from '../shared/reportHtml.js'
+import { trialConfigFromEnv } from '../shared/trialClient.js'
+import { trialReportHtml, canTrialStock } from '../shared/trialLocal.js'
+import { countPdfPages } from '../shared/trialPdf.js'
+import { versionDay } from '../shared/viewNotes.js'
+import { trialState } from './trialStateStore.js'
+import {
+  activateTrialInvite,
+  getTrialAccess,
+  resetTrialSession,
+  trialSessionStatus
+} from './trialSessionStore.js'
+import { createTrialRunner } from './trialRun.js'
 import { reports } from './reportStore.js'
 import { openReportViewer, printReportPdf } from './reportWindow.js'
 import { eFetch } from './markets/http.js'
@@ -151,23 +159,29 @@ function resolveLanguage() {
 
 const t = (key, vars) => translate(resolveLanguage(), key, vars)
 
-// Operator-only beta: the token comes from this machine's environment, never from the bundle.
-const analysisConfig = analysisConfigFromEnv(process.env)
-let analysisInFlight = false
+// Report activation is per installation. Only main may read the OS-protected
+// device token; the renderer sees a status, never a credential.
+const trialConfig = trialConfigFromEnv(process.env)
+const trialRunner = createTrialRunner({
+  getItems,
+  views,
+  getHistory: () => exportActivity().activityHistory,
+  reports,
+  state: trialState,
+  printPdf: printReportPdf,
+  fetchImpl: eFetch,
+  getConfig: () => trialConfig,
+  getAccess: getTrialAccess,
+  notify: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
+      mainWindow.webContents.send('ai:trial-progress', progress)
+  }
+})
 
-function buildAiPreview(options) {
-  const watchlist = getItems()
-  const currentThesis = options?.includeThesis
-    ? options.thesisDraft
-      ? normalizeThesis(options.thesisDraft)
-      : thesis.get()
-    : null
-  // Touch history only if explicitly requested.
-  const history = options?.includeHistory ? exportActivity().activityHistory : null
-  return buildPersonalizedPreview(watchlist, history, currentThesis, {
-    ...options,
-    locale: resolveLanguage()
-  })
+function reportHtml(report) {
+  return report.schemaVersion === 3
+    ? trialReportHtml(report)
+    : renderReportHtml(report, { lang: resolveLanguage() })
 }
 
 function downloadPageUrl() {
@@ -875,45 +889,60 @@ app.whenReady().then(() => {
     }
   })
 
-  // Activity history stays on-device. Export is an explicit local save action.
+  // The renderer receives only the memo versions and stock keys needed for
+  // selection. Holdings and prior notes are read and rendered only in main.
   ipcMain.handle('ai:get-context', () => ({
-    stocks: getItems().map(({ market, symbol }) => ({ market, symbol })),
-    thesis: thesis.get(),
-    analysis: { available: !!analysisConfig, markets: ANALYSIS_MARKETS }
+    stocks: getItems().map(({ market, symbol }) => ({
+      market,
+      symbol,
+      supported: canTrialStock({ market, symbol }),
+      versions: canTrialStock({ market, symbol })
+        ? views
+            .get(market, symbol)
+            .map((v) => ({ id: v.id, text: v.text, date: versionDay(v), used: v.used === true }))
+        : []
+    })),
+    analysis: trialSessionStatus(trialConfig),
+    progress: trialRunner.status(),
+    pendingKeys: Object.keys(trialState.get().pending),
+    checkedKeys: Object.keys(trialState.get().checked)
   }))
-  ipcMain.handle('ai:get-thesis', () => thesis.get())
-  ipcMain.handle('ai:save-thesis', (_event, value) => thesis.save(value))
-  // Local preview only. Does not contact a server, LLM or payment provider.
-  ipcMain.handle('ai:preview', (_event, options) => buildAiPreview(options))
-  ipcMain.handle('ai:create-report', async (_event, options) => {
-    if (!analysisConfig) throw new Error('ERR_ANALYSIS_UNAVAILABLE')
-    if (analysisInFlight) throw new Error('ERR_ANALYSIS_BUSY')
-    // Rebuilt in main from local stores: the renderer cannot add fields to the upload.
-    const { request } = buildAiPreview(options)
-    analysisInFlight = true
+  ipcMain.handle('ai:activate', (_e, invite) =>
+    activateTrialInvite({ config: trialConfig, fetchImpl: eFetch, invite })
+  )
+  ipcMain.handle('ai:get-progress', () => trialRunner.status())
+  ipcMain.handle('ai:reset-session', () => {
+    if (trialRunner.status().running || Object.keys(trialState.get().pending).length)
+      throw new Error('ERR_TRIAL_PENDING_OTHER')
+    return resetTrialSession(trialConfig)
+  })
+  ipcMain.handle('ai:run', (_e, input) => trialRunner.run(input, resolveLanguage()))
+  ipcMain.handle('ai:ack-results', () => trialRunner.acknowledge())
+  ipcMain.handle('ai:abandon-pending', (_e, key) => trialRunner.abandon(key))
+  ipcMain.handle('ai:reset-checkpoint', (_e, key) => trialRunner.resetCheckpoint(key))
+  ipcMain.handle('ai:open-sample', async () => {
+    const file = resourcePath('trial-sample-' + resolveLanguage() + '.pdf')
     try {
-      const report = await requestAnalysis({ fetchImpl: eFetch, config: analysisConfig, request })
-      const entry = reports.add(report)
-      return { id: entry.id, reports: reports.list() }
-    } catch (error) {
-      throw codedError(error, 'ERR_ANALYSIS_FAILED')
-    } finally {
-      analysisInFlight = false
+      await stat(file)
+      const error = await shell.openPath(file)
+      if (error) throw new Error()
+      return true
+    } catch {
+      throw new Error('ERR_TRIAL_SAMPLE')
     }
   })
   ipcMain.handle('ai:list-reports', () => reports.list())
   ipcMain.handle('ai:open-report', async (_event, id) => {
     const { report } = reports.get(id)
-    await openReportViewer(
-      renderReportHtml(report, { lang: resolveLanguage() }),
-      'Stock Peek ' + t('report.title')
-    )
+    await openReportViewer(reportHtml(report), 'Stock Peek ' + t('report.title'))
   })
   ipcMain.handle('ai:save-pdf', async (_event, id) => {
     const entry = reports.get(id)
     let data
     try {
-      data = await printReportPdf(renderReportHtml(entry.report, { lang: resolveLanguage() }))
+      data = await printReportPdf(reportHtml(entry.report))
+      if (entry.report.schemaVersion === 3 && countPdfPages(data) !== 1)
+        throw new Error('ERR_TRIAL_PAGE_LIMIT')
     } catch (error) {
       throw codedError(error, 'ERR_REPORT_PDF')
     }
@@ -929,6 +958,33 @@ app.whenReady().then(() => {
     } catch (error) {
       throw codedError(error, 'ERR_REPORT_PDF')
     }
+  })
+  ipcMain.handle('ai:apply-revision', (_event, id) => {
+    const entry = reports.get(id)
+    if (entry.report.schemaVersion !== 3) throw new Error('ERR_TRIAL_VERSION')
+    // Revalidate the stored report before using its suggested text.
+    reportHtml(entry.report)
+    const { stock, narrative } = entry.report
+    const revision = narrative?.view?.revision
+    if (
+      !['revise', 'reset'].includes(narrative?.view?.verdict) ||
+      !revision ||
+      !getItems().some((s) => s.market === stock.market && s.symbol === stock.symbol)
+    )
+      throw new Error('ERR_TRIAL_VERSION')
+    const day = new Intl.DateTimeFormat(getLanguageInfo(resolveLanguage()).locale, {
+      month: 'short',
+      day: 'numeric',
+      calendar: 'gregory',
+      numberingSystem: 'latn'
+    }).format(new Date(entry.createdAt))
+    const reason = Array.from(t('view.reportReason', { v: day }))
+      .slice(0, 40)
+      .join('')
+    if (views.get(stock.market, stock.symbol).at(-1)?.text === revision)
+      return { status: 'unchanged' }
+    views.saveDraft(stock.market, stock.symbol, [{ text: revision, reason }])
+    return { status: 'saved' }
   })
   ipcMain.handle('ai:delete-report', (_event, id) => reports.remove(id))
 

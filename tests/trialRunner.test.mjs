@@ -17,6 +17,16 @@ const draft = {
     verdict: 'revise',
     support: [{ sourceId: 's1', quote: 'Revenue increased.' }],
     reconsider: [{ sourceId: 's1', quote: 'Operating income declined.' }],
+    supportNote: {
+      headline: 'Revenue increased',
+      body: 'Revenue increased in the filing.',
+      evidence: { sourceId: 's1', quote: 'Revenue increased.' }
+    },
+    reconsiderNote: {
+      headline: 'Income declined',
+      body: 'Operating income declined.',
+      evidence: { sourceId: 's1', quote: 'Operating income declined.' }
+    },
     comment: '이익도 확인할 필요가 있다.',
     revision: '이익 추이를 함께 확인한다.'
   },
@@ -138,4 +148,34 @@ test('local display context is not sent to the narrator', async () => {
     }
   })
   assert.equal(Object.hasOwn(input, 'localContext'), false)
+})
+
+test('narrator applies optional price and retention restrictions and records error usage', async () => {
+  assert.throws(
+    () =>
+      createTrialNarrator({
+        apiKey: 'test',
+        model: 'test',
+        fetchImpl: async () => {},
+        providerMaxPrice: { prompt: -1, completion: 1, request: 0 }
+      }),
+    /PRICE/
+  )
+  let request
+  const narrate = createTrialNarrator({
+    apiKey: 'test',
+    model: 'test',
+    providerMaxPrice: { prompt: 0.1, completion: 0.2, request: 0 },
+    fetchImpl: async (_url, options) => {
+      request = JSON.parse(options.body)
+      return { ok: false, json: async () => ({ usage: { cost: 0.001 } }) }
+    }
+  })
+  await assert.rejects(
+    narrate({ company: 'Example', sources: [source] }),
+    (e) => e.message === 'ERR_MODEL_HTTP' && e.usage.costUsd === 0.001
+  )
+  assert.deepEqual(request.provider.max_price, { prompt: 0.1, completion: 0.2, request: 0 })
+  assert.equal(request.provider.zdr, true)
+  assert.equal(request.usage.include, true)
 })

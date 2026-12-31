@@ -8,6 +8,8 @@ export async function runTrialReport({
   memo = '',
   sources,
   facts = [],
+  financialSources = [],
+  coverage = null,
   asOf,
   localContext = null,
   narrate,
@@ -31,13 +33,20 @@ export async function runTrialReport({
     try {
       const response = await narrate({ company, locale, memo, sources, facts, feedback })
       usage = response.usage || null
-      const narrative = validateTrialNarrative(response.draft, { sources, facts, memo })
+      const narrative = validateTrialNarrative(response.draft, {
+        sources,
+        facts,
+        memo,
+        financialSources
+      })
       const html = renderTrialReport({
         company,
         locale,
         memo,
         sources,
         facts,
+        financialSources,
+        coverage,
         asOf,
         narrative,
         localContext

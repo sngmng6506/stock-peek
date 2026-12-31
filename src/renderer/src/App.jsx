@@ -107,6 +107,7 @@ function App() {
   const [editingHolding, setEditingHolding] = useState(null)
   const [alertStock, setAlertStock] = useState(null)
   const [showAi, setShowAi] = useState(false)
+  const [newAiResults, setNewAiResults] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [dockEdge, setDockEdge] = useState('right')
   const [pinned, setPinned] = useState(false)
@@ -122,6 +123,14 @@ function App() {
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
+
+  useEffect(() => {
+    window.api
+      .getAiProgress()
+      .then((p) => setNewAiResults(!!p.unread))
+      .catch(() => {})
+    return window.api.onAiProgress((p) => setNewAiResults(!!p.unread))
+  }, [])
 
   useEffect(() => {
     window.api
@@ -293,12 +302,13 @@ function App() {
               <Icon name="plus" />
             </button>
             <button
-              className="icon-btn"
+              className="icon-btn ai-trigger"
               onClick={() => setShowAi(true)}
               title={t('ai.title')}
               aria-label={t('ai.title')}
             >
               <Icon name="sparkles" />
+              {newAiResults && <span className="ai-unread" aria-label={t('trial.newResults')} />}
             </button>
             <button
               className="icon-btn"

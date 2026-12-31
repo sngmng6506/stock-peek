@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import {
   validateTrialNarrative,
   renderTrialReport,
-  compareFactValues
+  compareFactValues,
+  comparableMargins
 } from '../server/p4/reportTrial.js'
 
 const sources = [
@@ -33,6 +34,11 @@ const draft = {
     verdict: 'maintain',
     support: [{ sourceId: 's1', quote: 'Revenue 120 million.' }],
     reconsider: [],
+    supportNote: {
+      headline: 'Revenue report',
+      body: 'Revenue is reported in the filing.',
+      evidence: { sourceId: 's1', quote: 'Revenue 120 million.' }
+    },
     comment: 'Evidence available.',
     revision: ''
   },
@@ -180,11 +186,16 @@ test('local details and unambiguous memo markings stay in the local report', () 
     company: 'Example',
     asOf: '2026-12-31',
     ...context,
-    narrative: draft,
+    narrative: {
+      ...draft,
+      view: {
+        ...draft.view,
+        memoMarks: [{ text: 'Revenue', kind: 'supported', evidence: draft.view.support[0] }]
+      }
+    },
     localContext: {
       quantity: 'PRIVATE 42',
       avgPrice: 'PRIVATE 987',
-      memoMarks: [{ text: 'Revenue', kind: 'supported' }],
       history: [
         { version: 'v1', date: '2026-01-01', text: 'Private previous memo', reason: 'Local only' }
       ]
@@ -202,4 +213,203 @@ test('local details and unambiguous memo markings stay in the local report', () 
     localContext: { memoMarks: [{ text: 'Revenue', kind: 'supported' }] }
   })
   assert.doesNotMatch(ambiguous, /class="mark-supported">/)
+})
+
+test('explanatory notes link to the correct side; ambiguous or fabricated marks are rejected', () => {
+  const support = draft.view.support[0]
+  const note = { headline: 'Revenue grew', body: 'The filing reports revenue.', evidence: support }
+  const view = {
+    ...draft.view,
+    supportNote: note,
+    memoMarks: [{ text: 'Revenue', kind: 'supported', evidence: support }]
+  }
+  const html = renderTrialReport({
+    company: 'Example',
+    asOf: '2026-12-31',
+    ...context,
+    narrative: { ...draft, view }
+  })
+  assert.match(html, /<h2><small>부합하는 근거<\/small>Revenue grew<\/h2>/)
+  assert.match(html, /The filing reports revenue/)
+  assert.match(html, /text-decoration:underline solid/)
+  assert.match(html, /text-decoration:underline wavy/)
+  assert.throws(
+    () =>
+      validateTrialNarrative(
+        {
+          ...draft,
+          view: {
+            ...view,
+            memoMarks: [{ text: 'not in memo', kind: 'supported', evidence: support }]
+          }
+        },
+        context
+      ),
+    /MARK/
+  )
+  assert.throws(
+    () =>
+      validateTrialNarrative(
+        {
+          ...draft,
+          view: {
+            ...view,
+            supportNote: {
+              ...note,
+              evidence: { sourceId: 's1', quote: 'Operating income -5 million.' }
+            }
+          }
+        },
+        context
+      ),
+    /NOTE/
+  )
+})
+
+test('an empty memo presents key changes, not an invented opinion', () => {
+  const narrative = {
+    ...draft,
+    view: {
+      ...draft.view,
+      verdict: 'defer',
+      support: [],
+      reconsider: [],
+      supportNote: null,
+      changes: [
+        {
+          headline: 'Revenue update',
+          body: 'Revenue was reported in the filing.',
+          evidence: draft.view.support[0]
+        }
+      ]
+    }
+  }
+  const html = renderTrialReport({
+    company: 'Example',
+    asOf: '2026-12-31',
+    ...context,
+    memo: '',
+    narrative
+  })
+  assert.match(html, /주요 변화/)
+  assert.match(html, /Revenue update/)
+  assert.doesNotMatch(html, /class="verdict"/)
+  assert.doesNotMatch(html, /판단 이유/)
+})
+
+test('margin and point changes require the same scope, unit, source and exact quarter', () => {
+  const pair = (end, start, rev, op) => [
+    {
+      metric: 'revenue',
+      value: rev,
+      unit: 'KRW',
+      scope: 'CFS',
+      basis: 'quarter',
+      start,
+      end,
+      sourceId: 's1'
+    },
+    {
+      metric: 'operatingIncome',
+      value: op,
+      unit: 'KRW',
+      scope: 'CFS',
+      basis: 'quarter',
+      start,
+      end,
+      sourceId: 's1'
+    }
+  ]
+  const rows = [
+    ...pair('2025-09-30', '2025-07-01', 100, 15),
+    ...pair('2026-06-30', '2026-04-01', 100, 10),
+    ...pair('2026-09-30', '2026-07-01', 100, 20)
+  ]
+  assert.deepEqual(comparableMargins(rows), {
+    value: 20,
+    sourceId: 's1',
+    yoy: { value: 5, sourceId: 's1' },
+    qoq: { value: 10, sourceId: 's1' }
+  })
+  for (const patch of [
+    { scope: 'OFS' },
+    { unit: 'USD' },
+    { sourceId: 's2' },
+    { start: '2026-07-02' }
+  ]) {
+    assert.equal(comparableMargins(rows.map((r, i) => (i === 5 ? { ...r, ...patch } : r))), null)
+  }
+})
+
+test('financial-only sources and every derived input are linked, not narrative evidence', () => {
+  const financialSources = [
+    {
+      id: 'annual',
+      title: 'Annual statement',
+      url: 'https://www.sec.gov/annual',
+      publishedAt: '2026-03-01'
+    },
+    {
+      id: 'nine',
+      title: 'Nine-month statement',
+      url: 'https://www.sec.gov/nine',
+      publishedAt: '2025-11-01'
+    }
+  ]
+  const f = {
+    id: 'revenue:q4',
+    metric: 'revenue',
+    label: 'Revenue',
+    period: '2025-12-31',
+    value: 90,
+    unit: 'USD',
+    basis: 'quarter',
+    scope: 'consolidated',
+    start: '2025-10-01',
+    end: '2025-12-31',
+    sourceId: 'annual',
+    sourceIds: ['annual', 'nine']
+  }
+  const html = renderTrialReport({
+    company: 'Example',
+    asOf: '2026-12-31',
+    ...context,
+    facts: [f],
+    financialSources,
+    narrative: draft
+  })
+  assert.match(html, />4Q25<\/text>/)
+  assert.match(html, /href="#src-2">\[2\]<\/a><a href="#src-3">\[3\]<\/a>/)
+  assert.match(html, /Nine-month statement/)
+  assert.throws(
+    () =>
+      validateTrialNarrative(
+        {
+          ...draft,
+          citations: {
+            ...draft.citations,
+            title: { sourceId: 'annual', quote: 'invented' }
+          }
+        },
+        { ...context, facts: [f], financialSources }
+      ),
+    /QUOTE/
+  )
+  assert.throws(
+    () =>
+      validateTrialNarrative(draft, {
+        ...context,
+        facts: [{ ...f, sourceIds: ['annual', 'missing'] }],
+        financialSources
+      }),
+    /FACT/
+  )
+  assert.throws(
+    () =>
+      validateTrialNarrative(draft, {
+        ...context,
+        financialSources: [{ ...sources[0], title: 'Conflicting title' }]
+      }),
+    /SOURCE/
+  )
 })

@@ -97,6 +97,10 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
       verdict: 'maintain',
       support: [q],
       reconsider: [],
+      supportNote: { headline: 'Revenue report', body: 'The filing reports revenue.', evidence: q },
+      reconsiderNote: null,
+      memoMarks: [{ text: 'Revenue was 120.', kind: 'supported', evidence: q }],
+      changes: [],
       comment: 'Revenue was 120.',
       revision: ''
     },
@@ -122,7 +126,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
   const out = await runTrialReport({
     company: 'Test',
     locale: 'en',
-    memo: 'Revenue growth',
+    memo: 'Revenue was 120.',
     sources: [source],
     facts,
     asOf: '2026-12-31',
@@ -131,5 +135,8 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
   assert.equal(facts.length, 2)
   assert.equal(out.attempts[0].usage.costUsd, 0.001)
   assert.match(out.html, /Revenue was 120/)
+  assert.match(out.html, /<h2><small>Supporting evidence<\/small>Revenue report<\/h2>/)
+  assert.match(out.html, /The filing reports revenue/)
+  assert.match(out.html, /class="mark-supported">Revenue was 120\./)
   assert.match(out.html, /www.sec.gov/)
 })

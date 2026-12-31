@@ -55,7 +55,9 @@ test('SEC filing metadata has official accession and URL but no inferred content
           accessionNumber: ['0001045810-26-000010', 'INVALID'],
           form: ['8-K', '8-K'],
           primaryDocument: ['one.htm', 'bad.htm'],
-          filingDate: ['2026-11-20', '2026-11-20']
+          // Old rows outside the requested interval need not have a usable
+          // document; malformed in-window rows must fail closed instead.
+          filingDate: ['2026-11-20', '2020-11-20']
         }
       }
     },
@@ -68,6 +70,33 @@ test('SEC filing metadata has official accession and URL but no inferred content
   assert.equal(result[0].evidenceLevel, 'filing-metadata')
   assert.match(result[0].url, /sec.gov\/Archives\/edgar/)
   assert.equal(result[0].excerpt, undefined)
+})
+test('SEC letter-prefixed and XML filings are not silently treated as no news', () => {
+  const recent = {
+    accessionNumber: ['0001045810-26-000011', '0001045810-26-000012', '0001045810-26-000013'],
+    form: ['S-1', 'DEF 14A', '4/A'],
+    primaryDocument: ['registration.htm', 'proxy.html', 'xslF345X05/ownership.xml'],
+    filingDate: ['2026-11-20', '2026-11-21', '2026-11-22']
+  }
+  const result = parseSecSubmissions({ cik: 1045810, filings: { recent } }, stock, asOf, since)
+  assert.deepEqual(
+    result.map((f) => f.form),
+    recent.form
+  )
+  assert.match(result[2].url, /\/xslF345X05\/ownership\.xml$/)
+  // Malformed or unsafe in-window records must not become "no filings".
+  for (const document of ['../secret.htm', 'a/%2e%2e/secret.htm', 'file.htm?redirect=1', '']) {
+    const invalid = { ...recent, primaryDocument: [document, ...recent.primaryDocument.slice(1)] }
+    assert.throws(
+      () => parseSecSubmissions({ cik: 1045810, filings: { recent: invalid } }, stock, asOf, since),
+      /ERR_SEC_RESPONSE/
+    )
+  }
+  const invalid = { ...recent, accessionNumber: ['INVALID', ...recent.accessionNumber.slice(1)] }
+  assert.throws(
+    () => parseSecSubmissions({ cik: 1045810, filings: { recent: invalid } }, stock, asOf, since),
+    /ERR_SEC_RESPONSE/
+  )
 })
 test('DART date-only filing is not fictionalized as article contents', () => {
   const result = parseDartList(

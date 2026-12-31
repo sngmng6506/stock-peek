@@ -138,6 +138,7 @@ export default function ViewNotes({ versions, saved, onChange }) {
           </button>
         ))}
       {!isLatest && <p className="form-hint">{t('view.past')}</p>}
+      {isLatest && version.used && <p className="form-hint">{t('view.used')}</p>}
     </div>
   )
 }
