@@ -11,7 +11,7 @@ import {
   Tray
 } from 'electron'
 import { join } from 'path'
-import { writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { PANEL_BASE_WIDTH } from '../shared/panelSize.js'
 import { panelGeometry, resizedPanelGeometry } from './panelGeometry.js'
 import { electronApp, is } from '@electron-toolkit/utils'
@@ -35,6 +35,7 @@ import {
   removeItem,
   reorderWatchlist,
   updateHolding,
+  mergeItems,
   getActivitySummary,
   exportActivity,
   clearActivity,
@@ -43,6 +44,8 @@ import {
 import { getProvider } from './markets/index.js'
 import { alerts } from './alertStore.js'
 import { thesis } from './thesisStore.js'
+import { views } from './viewStore.js'
+import { BACKUP_MAX_BYTES, createBackup, parseBackup } from '../shared/backup.js'
 import { buildPersonalizedPreview } from '../shared/personalizedPreview.js'
 import { normalizeThesis } from '../shared/thesisModel.js'
 import { ANALYSIS_MARKETS, analysisConfigFromEnv, requestAnalysis } from '../shared/reportClient.js'
@@ -946,6 +949,61 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('activity:clear', () => clearActivity())
 
+  ipcMain.handle('views:get', (_e, { market, symbol }) => views.get(market, symbol))
+  ipcMain.handle('views:save', (_e, { market, symbol, versions }) => {
+    if (!getItems().some((i) => i.market === market && i.symbol === symbol))
+      throw new Error('ERR_NOT_FOUND')
+    return views.saveDraft(market, symbol, versions)
+  })
+
+  ipcMain.handle('backup:export', async () => {
+    const now = new Date()
+    const data = createBackup({ items: getItems(), notes: views.all(), now: now.toISOString() })
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: t('backup.export'),
+      defaultPath: `stock-peek-backup-${localDateKey(now)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (canceled || !filePath) return { status: 'cancelled' }
+    try {
+      await writeFile(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8')
+      return { status: 'saved' }
+    } catch (error) {
+      throw codedError(error, 'ERR_BACKUP_SAVE')
+    }
+  })
+  ipcMain.handle('backup:import', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: t('backup.import'),
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (canceled || !filePaths?.[0]) return { status: 'cancelled' }
+    let backup
+    try {
+      if ((await stat(filePaths[0])).size > BACKUP_MAX_BYTES) throw new Error('ERR_BACKUP_FILE')
+      backup = parseBackup(await readFile(filePaths[0], 'utf8'), new Date().toISOString())
+    } catch (error) {
+      throw codedError(error, 'ERR_BACKUP_FILE')
+    }
+    // Everything is checked before the first write.
+    const saveViews = views.prepareMerge(backup.notes)
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      message: t('backup.confirm', { v: backup.items.length }),
+      detail: t('backup.confirmDetail'),
+      buttons: [t('backup.import'), t('holding.cancel')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    })
+    if (response !== 0) return { status: 'cancelled' }
+    mergeItems(backup.items)
+    saveViews()
+    refreshAll()
+    return { status: 'imported', count: backup.items.length }
+  })
+
   ipcMain.handle('watchlist:add', async (_e, { market, symbol, quantity, avgPrice }) => {
     const list = addItem(market, symbol, { quantity, avgPrice })
     refreshAll()
@@ -958,6 +1016,7 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('watchlist:remove', async (_e, { market, symbol }) => {
     const list = removeItem(market, symbol)
+    views.remove(market, symbol)
     alerts.removeStock(market, symbol)
     refreshAlertMonitoring()
     refreshAll()
