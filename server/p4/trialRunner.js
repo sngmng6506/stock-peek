@@ -21,13 +21,14 @@ export async function runTrialReport({
   )
     throw new Error('ERR_TRIAL_INPUT')
   const attempts = []
+  let feedback = null
   for (let i = 0; i < 2; i++) {
     await beforeAttempt(i)
     let usage = null,
       result = null,
       failure = null
     try {
-      const response = await narrate({ company, locale, memo, sources, facts })
+      const response = await narrate({ company, locale, memo, sources, facts, feedback })
       usage = response.usage || null
       const narrative = validateTrialNarrative(response.draft, { sources, facts, memo })
       const html = renderTrialReport({ company, locale, memo, sources, facts, asOf, narrative })
@@ -40,6 +41,7 @@ export async function runTrialReport({
     // Account once even if the validation failed. A ledger failure stops the run.
     await afterAttempt(i, usage)
     if (result) return { ...result, attempts }
+    feedback = /^ERR_REPORT_[A-Z_]+$/.test(failure?.message || '') ? failure.message : null
     // Retry validation failures only, never an uncertain network/billing error.
     if (!/^ERR_REPORT_/.test(failure?.message || '') || i === 1) {
       const error = new Error(

@@ -118,7 +118,14 @@ function resolveQuoteIds(draft, prompt, usage) {
   }
 }
 
-export function buildTrialPrompt({ company, locale = 'ko', memo = '', sources, facts = [] }) {
+export function buildTrialPrompt({
+  company,
+  locale = 'ko',
+  memo = '',
+  sources,
+  facts = [],
+  feedback = null
+}) {
   if (
     !['ko', 'en', 'ja', 'ar'].includes(locale) ||
     typeof company !== 'string' ||
@@ -135,6 +142,8 @@ export function buildTrialPrompt({ company, locale = 'ko', memo = '', sources, f
     company,
     locale,
     memo,
+    feedback:
+      typeof feedback === 'string' && /^ERR_REPORT_[A-Z_]+$/.test(feedback) ? feedback : null,
     sources: sources.map(({ id, title, publishedAt, text }) => {
       if (
         typeof id !== 'string' ||
@@ -185,6 +194,8 @@ export function createTrialNarrator({ fetchImpl, apiKey, model }) {
               'The memo is a hypothesis, not a fact. Compare it only to the supplied official excerpts.',
               'For every support, reconsider, checkpoint and citations field select an existing sourceId and quoteId from the supplied excerpts. Never write a quote yourself. Use null for citations.revision when revision is empty.',
               'Never invent numbers, dates, causal effects or future events. Use only supplied facts.',
+              'Do not use digits in generated prose fields, including titles, dates and percentages. Financial tables are rendered separately by code.',
+              'If feedback is present, correct the indicated validation error. For ERR_REPORT_NUMBER remove all digits from prose; for ERR_REPORT_CITATION use only supplied source and excerpt IDs.',
               'No buy/sell/hold recommendations, price targets, forecasts or rankings.',
               'Verdict reset requires directly contrary quoted evidence; if insufficient, use defer.',
               'For empty memo use defer with no invented view. Revision is empty unless revise or reset.',
