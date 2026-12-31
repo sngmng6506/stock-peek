@@ -95,3 +95,10 @@ manually removing it. No live request is made by the offline tests.
   source links, appropriate abstention, language and actual page count. Record
   provider usage and compare actual cost to the target. Do not claim the
   live trial passed from mocked tests.
+
+## Offline design preview
+
+Run `node scripts/p4-trial-demo.mjs .private/design-preview.html` to create a
+fictional, two-column preview without contacting any API. The preview separates
+the assessment reason, quoted evidence, unknowns limited to the supplied
+sources, and conditional checkpoints. It is not a real company report.

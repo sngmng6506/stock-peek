@@ -114,3 +114,27 @@ test('rejects inconsistent series units and duplicate periods', () => {
     /FACT_UNIT/
   )
 })
+
+test('separates unknowns from evidence and links them to a source', () => {
+  const narrative = {
+    ...draft,
+    view: { ...draft.view, unverified: 'Segment profit is not established here.' },
+    citations: { ...draft.citations, unverified: { sourceId: 's1', quote: 'Revenue 120 million.' } }
+  }
+  const html = renderTrialReport({ company: 'Example', asOf: '2026-12-31', ...context, narrative })
+  assert.match(html, /Not established by these sources|이 자료로 확인되지 않은 점/)
+  assert.match(html, /판단 이유/)
+  assert.match(html, /href="#src-1"/)
+  assert.match(html, /id="src-1"/)
+  assert.throws(
+    () =>
+      validateTrialNarrative(
+        {
+          ...narrative,
+          citations: { ...narrative.citations, unverified: { sourceId: 's1', quote: 'Invented' } }
+        },
+        context
+      ),
+    /QUOTE/
+  )
+})
