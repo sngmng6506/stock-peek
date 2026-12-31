@@ -119,6 +119,9 @@ export default {
   // SettingsModal
   'settings.title': '설정',
   'settings.autostart': '컴퓨터를 켤 때 자동 실행',
+  'settings.usageStats': '익명 사용 통계',
+  'settings.usageStatsHint':
+    '사용 기기 수, 사용 기간, 언어만 셉니다. 종목·보유정보와 식별 번호는 보내지 않습니다.',
   'settings.donate': '☕ 커피값 후원',
   'settings.version': '버전',
   'settings.contact': '문의',

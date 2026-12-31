@@ -29,6 +29,7 @@ npm run check:site             # website/가 최신인지 검사
 ```
 src/shared/markets.js     시장 정의 (통화·장 시간·심볼 규칙·순서) — main·renderer 공용
 src/shared/languages.js   지원 언어 (코드·로케일·방향·사이트 경로)
+src/shared/usagePing.js   익명 사용 통계 신호 종류·주기 순수 로직
 src/shared/errors.js      오류 코드(ERR_*) 추출·변환
 src/shared/i18n/          언어별 번역 (ko.js가 키 기준) — main·renderer 공용
 src/main/markets/         시장별 데이터 provider (naver.js, yahoo.js 팩토리, listed.js 현지어 목록+Yahoo, jpx.js, tadawul.js, index.js 등록)
@@ -83,7 +84,7 @@ docs/design-system.md     패널 UI 색상·글꼴·간격·컴포넌트 값
 - UI 색상·크기 변경: `docs/design-system.md` 같이 수정
 - 미니멀: 기능 추가보다 제거·단순화 우선
 - Mac: Apple 서명·공증 없음(ad-hoc). 자동 설치 불가 → `IS_MAC`이면 새 버전 알림 + 다운로드 페이지만. Dock 숨김(`LSUIElement`), 메뉴 막대는 `resources/trayTemplate*.png`
-- 사용자 수 집계: 하루 한 번 최신 릴리즈의 `ping-win`/`ping-mac`(1바이트)만 받음 (`dailyPing`). 식별자·사용 정보 전송 금지. 바꾸면 개인정보 페이지 4개 언어·`PRIVACY.md`·`site/llms.md` 같이 수정
+- 익명 사용 통계: 최신 릴리즈의 1바이트 파일만 받음 (`src/shared/usagePing.js`: 하루 OS, 매주 사용 기간 구간·언어, 매월 사용 여부). 날짜는 현지 기준. 설정에서 끌 수 있음. 식별자·종목·보유정보 전송 금지. 신호 종류를 바꾸면 `release.yml`의 `PING_ASSETS`, 개인정보 페이지 4개 언어·`PRIVACY.md`·`site/llms.md` 같이 수정
 - 광고: 앱에는 광고 없음, 웹사이트만 Google AdSense (`site.json` `adsenseClient`). 광고 문구는 "앱 광고 없음"으로 구분. 바꾸면 개인정보 페이지 4개 언어·`PRIVACY.md`·`site/llms.md` 같이 수정
 - Pages 프록시: `ANALYSIS_ENABLED` 기본 비활성, `ANALYSIS_TEST_TOKEN`은 Cloudflare Secret, `ANALYSIS_DB` D1 바인딩 필수. 무인증/일일 한도 미설정 상태로 LLM 엔드포인트 열지 않음. 기존 Pages 배포 루트 확인 전 자동 배포 성공 주장 금지.
 - P4: OpenDART=`DART_API_KEY`, OpenRouter=`OPENROUTER_API_KEY`; 모델 선택=`P4_MODEL` (기본 `anthropic/claude-sonnet-5.5`). `server/p4/` API 키는 서버 환경변수만 사용. `scripts/p4-analyze.mjs` 입력·출력은 `.private/` 아래에 보관(무시 대상). Electron 앱에서 OpenAI/DART 비밀키 직접 호출 금지. 공시 제목만으로 재무·투자 영향을 확정하지 않는다.
@@ -100,14 +101,14 @@ docs/design-system.md     패널 UI 색상·글꼴·간격·컴포넌트 값
 
 ## 배포
 
-| 대상          | 트리거                                | 방식                                                                                                                                       |
-| ------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| 앱            | main에 앱 파일 push                   | `release.yml`: 패치 버전 증가 → lint·i18n·테스트 → Win 빌드 → Release → Mac 빌드 자산 추가                                                   |
-| 웹사이트      | main에 `website/**` push              | Cloudflare Pages Git 연동이 자동 배포 (Actions 아님)                                                                                       |
-| 검사          | `src/`·`tests/`·`site/`·`website/` 변경, PR | `check.yml`: 단위 테스트, 번역 키, 생성 결과 최신 여부                                                                                                  |
-| Mac 확인      | Release 성공 후 (수동 실행 가능)     | `mac-release-check.yml`: 배포된 zip·dmg를 Apple Silicon·Intel 맥에서 체크섬·universal·ad-hoc 서명·LSUIElement 확인 후 실행 검사 (`SMOKE_APP`). 실행 중 github.com 차단(통계 오염 방지) |
-| JP 목록       | 매월 8일 (수동 실행 가능)             | `update-jp-stocks.yml`: JPX 엑셀 → `data/jp-stocks.json` 커밋 → 앱 릴리즈                                                                  |
-| 다운로드 배지 | 매일 (수동 실행 가능)                 | `download-badge.yml`: 설치 파일 다운로드 합계(배지) + `ping-*` 관측 간 증가분 → `badges` 브랜치 `downloads.json`·`usage.csv`·`stats-state.json` (실제 구간은 `period_start_utc`~`period_end_utc`) |
+| 대상          | 트리거                                      | 방식                                                                                                                                                                                                                                                                                                            |
+| ------------- | ------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 앱            | main에 앱 파일 push                         | `release.yml`: 패치 버전 증가 → lint·i18n·테스트 → Win 빌드 → Release → Mac 빌드 자산 추가                                                                                                                                                                                                                      |
+| 웹사이트      | main에 `website/**` push                    | Cloudflare Pages Git 연동이 자동 배포 (Actions 아님)                                                                                                                                                                                                                                                            |
+| 검사          | `src/`·`tests/`·`site/`·`website/` 변경, PR | `check.yml`: 단위 테스트, 번역 키, 생성 결과 최신 여부                                                                                                                                                                                                                                                          |
+| Mac 확인      | Release 성공 후 (수동 실행 가능)            | `mac-release-check.yml`: 배포된 zip·dmg를 Apple Silicon·Intel 맥에서 체크섬·universal·ad-hoc 서명·LSUIElement 확인 후 실행 검사 (`SMOKE_APP`). 실행 중 github.com 차단(통계 오염 방지)                                                                                                                          |
+| JP 목록       | 매월 8일 (수동 실행 가능)                   | `update-jp-stocks.yml`: JPX 엑셀 → `data/jp-stocks.json` 커밋 → 앱 릴리즈                                                                                                                                                                                                                                       |
+| 다운로드 배지 | 매일 (수동 실행 가능)                       | `download-badge.yml`: 설치 파일 다운로드 합계(배지) + `ping-*` 관측 간 증가분 → `badges` 브랜치 `downloads.json`·`usage.csv`(일)·`usage-weekly.csv`·`usage-monthly.csv`·`usage-segments.csv`·`stats-state.json`. 매일 한국 자정 이후 실행, `date`는 한국 날짜 (실제 구간은 `period_start_utc`~`period_end_utc`) |
 
 - `badges`·`ci-screens` 브랜치는 데이터 저장용 (배지·사용 통계, Mac 스크린샷). 브랜치 정리 때 삭제 금지 (저장소 Rulesets로 삭제 차단)
 - 앱 파일: `src/`, `data/`, `resources/`, `build/`, `package*.json`, `electron-builder.yml` 등. 문서·웹사이트만 바뀌면 릴리즈 안 됨

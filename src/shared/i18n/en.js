@@ -119,6 +119,9 @@ export default {
   // SettingsModal
   'settings.title': 'Settings',
   'settings.autostart': 'Launch at login',
+  'settings.usageStats': 'Anonymous usage stats',
+  'settings.usageStatsHint':
+    'Counts devices, length of use and language only. No stocks, holdings or identifiers are sent.',
   'settings.donate': '☕ Support on Ko-fi',
   'settings.version': 'Version',
   'settings.contact': 'Contact',

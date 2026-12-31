@@ -11,6 +11,7 @@ function SettingsModal({ onClose }) {
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState('')
   const [autoStart, setAutoStart] = useState(false)
+  const [usageStats, setUsageStats] = useState(true)
   const [version, setVersion] = useState('')
   const [updateAvailable, setUpdateAvailable] = useState(null)
   const [updateReady, setUpdateReady] = useState(null)
@@ -24,6 +25,7 @@ function SettingsModal({ onClose }) {
       .getSettings()
       .then((s) => {
         setAutoStart(!!s.autoStart)
+        setUsageStats(s.usageStats !== false)
         setVersion(s.version || '')
       })
       .catch(() => {})
@@ -58,6 +60,18 @@ function SettingsModal({ onClose }) {
     setBusy(true)
     try {
       setAutoStart(!!(await window.api.setAutoStart(!autoStart)))
+      setNotice('')
+    } catch {
+      setNotice(t('settings.actionFailed'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const toggleUsageStats = async () => {
+    setBusy(true)
+    try {
+      setUsageStats(!!(await window.api.setUsageStats(!usageStats)))
       setNotice('')
     } catch {
       setNotice(t('settings.actionFailed'))
@@ -230,6 +244,21 @@ function SettingsModal({ onClose }) {
               <span>{t('settings.resetSize')}</span>
               <span aria-hidden="true">↺</span>
             </button>
+            <label className="setting-row">
+              <span>{t('settings.usageStats')}</span>
+              <input
+                className="settings-switch"
+                type="checkbox"
+                role="switch"
+                aria-describedby="usage-stats-hint"
+                checked={usageStats}
+                disabled={busy}
+                onChange={toggleUsageStats}
+              />
+            </label>
+            <p id="usage-stats-hint" className="settings-status">
+              {t('settings.usageStatsHint')}
+            </p>
             {notice && (
               <p className="settings-status" role="status">
                 {notice}

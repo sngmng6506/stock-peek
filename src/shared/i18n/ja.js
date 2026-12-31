@@ -119,6 +119,9 @@ export default {
   // SettingsModal
   'settings.title': '設定',
   'settings.autostart': 'ログイン時に自動起動',
+  'settings.usageStats': '匿名の利用統計',
+  'settings.usageStatsHint':
+    '利用台数・利用期間・言語のみを集計します。銘柄、保有情報、識別番号は送信しません。',
   'settings.donate': '☕ コーヒーで応援',
   'settings.version': 'バージョン',
   'settings.contact': 'お問い合わせ',
