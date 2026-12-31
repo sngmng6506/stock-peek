@@ -4,6 +4,7 @@ import { getLanguageInfo, isSupportedLanguage } from './languages.js'
 import { versionDay } from './viewNotes.js'
 import { ANALYSIS_MARKETS } from './reportClient.js'
 import { renderTrialReport } from './trialReport.js'
+import { reportText, selectGlossary } from './glossary.js'
 
 export const TRIAL_MAX_STOCKS = 4
 
@@ -141,6 +142,15 @@ export function buildTrialJobs({
   })
 }
 
+// Levels to try, in order, until the report prints on exactly one page.
+export function renderLevels(report) {
+  return report.narrative?.insight
+    ? [0, 1, 2, 3, 4, 5, 6]
+    : report.webContext
+      ? [0, 1, 2, 3, 4, 5]
+      : [0, 1, 2, 3, 4]
+}
+
 export function trialReportHtml(report) {
   if (report?.schemaVersion !== 3 || report.status !== 'generated_unbilled')
     fail('ERR_TRIAL_RESPONSE')
@@ -156,15 +166,23 @@ export function trialReportHtml(report) {
   if (level >= 3) localContext.history = []
   if (level >= 4 && Array.isArray(narrative.checkpoints))
     narrative.checkpoints = narrative.checkpoints.slice(0, 2)
+  if (narrative.insight && level >= 2) {
+    const { drivers, wording, breakers } = narrative.insight
+    narrative.insight = {
+      drivers: level >= 5 ? drivers.slice(0, 2) : drivers,
+      wording: wording.slice(0, level >= 4 ? 1 : 2),
+      breakers: level >= 6 ? breakers.slice(0, 1) : breakers
+    }
+  }
   // Reference-only web items yield space before filing evidence ever would.
   let webContext = report.webContext || null
-  if (webContext && level >= 5) webContext = null
+  if (webContext && level >= (narrative.insight ? 6 : 5)) webContext = null
   else if (webContext) {
     const [news, peers] = [
       [3, 3],
-      [3, 2],
+      [2, 3],
       [2, 2],
-      [2, 1],
+      [1, 2],
       [1, 1]
     ][Math.min(level, 4)]
     webContext = {
@@ -173,6 +191,14 @@ export function trialReportHtml(report) {
       peers: webContext.peers.slice(0, peers)
     }
   }
+  // Only listed terms that remain on the page are explained.
+  const glossary = narrative.insight
+    ? selectGlossary(
+        reportText({ narrative, comparison: report.comparison, webContext }),
+        report.locale,
+        [5, 4, 3, 2, 2, 0][Math.min(level, 5)]
+      )
+    : []
   return renderTrialReport({
     company: report.company,
     asOf: report.asOf,
@@ -184,6 +210,8 @@ export function trialReportHtml(report) {
     coverage: report.coverage,
     narrative,
     localContext,
-    webContext
+    webContext,
+    comparison: report.comparison || null,
+    glossary
   })
 }

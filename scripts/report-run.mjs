@@ -21,7 +21,7 @@ import {
   WEB_CALLS
 } from '../server/p4/webContext.js'
 import { buildTrialBody, normalizeTrialResult } from '../src/shared/trialClient.js'
-import { trialReportHtml } from '../src/shared/trialLocal.js'
+import { renderLevels, trialReportHtml } from '../src/shared/trialLocal.js'
 import { countPdfPages } from '../src/shared/trialPdf.js'
 import { demoConfig, demoFetch, demoNow, demoOptions } from './report-demo.mjs'
 
@@ -187,6 +187,7 @@ export async function generateReport({ options, config, fetchImpl, onModelError,
         fetchImpl: model,
         apiKey: config.openrouter,
         model: config.model,
+        snapshot: collector.snapshot,
         lookup: createOfficialCompanyLookup({
           fetchJson,
           resolveDartCorpCode: createDartCorpCodeResolver({
@@ -240,7 +241,7 @@ async function printOnePage(report, browser) {
   const dir = await mkdtemp(join(tmpdir(), 'stock-peek-'))
   try {
     let first = null
-    for (const renderLevel of report.webContext ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4]) {
+    for (const renderLevel of renderLevels(report)) {
       const html = join(dir, renderLevel + '.html'),
         pdf = join(dir, renderLevel + '.pdf')
       const content = trialReportHtml({ ...report, renderLevel })

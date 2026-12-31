@@ -7,7 +7,12 @@ import {
   analysisConfigFromEnv,
   DEFAULT_ANALYSIS_ENDPOINT
 } from './reportClient.js'
-import { normalizeWebContext, renderTrialReport, validateTrialNarrative } from './trialReport.js'
+import {
+  normalizeComparison,
+  normalizeWebContext,
+  renderTrialReport,
+  validateTrialNarrative
+} from './trialReport.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const INVITE = /^[A-Za-z0-9_-]{32,256}$/
@@ -289,14 +294,20 @@ export function normalizeTrialResult(result, request) {
     }
   })
   if (new Set(facts.map((f) => f.label)).size > 2) fail('ERR_TRIAL_RESPONSE')
-  let narrative, webContext
+  let narrative, webContext, comparison
   try {
+    comparison = normalizeComparison(result.comparison)
+    if (comparison) {
+      if (!ids.has(comparison.currentId)) fail('ERR_TRIAL_RESPONSE')
+      sourceUrl(comparison.previous.url, request.stock.market)
+    }
     webContext = normalizeWebContext(result.webContext)
     narrative = validateTrialNarrative(result.narrative, {
       memo: request.memo.text,
       facts,
       sources,
-      financialSources: checkedFinancialSources
+      financialSources: checkedFinancialSources,
+      comparison
     })
     // Also exercise the renderer's series constraints before archiving.
     renderTrialReport({
@@ -309,7 +320,8 @@ export function normalizeTrialResult(result, request) {
       financialSources: checkedFinancialSources,
       coverage,
       narrative,
-      webContext
+      webContext,
+      comparison
     })
   } catch {
     fail('ERR_TRIAL_RESPONSE')
@@ -328,7 +340,8 @@ export function normalizeTrialResult(result, request) {
     sources,
     financialSources: checkedFinancialSources,
     coverage,
-    ...(webContext ? { webContext } : {})
+    ...(webContext ? { webContext } : {}),
+    ...(comparison ? { comparison } : {})
   }
 }
 
@@ -395,7 +408,7 @@ async function post({ fetchImpl, url, body, token, timeoutMs }) {
   }
 }
 
-export async function requestTrial({ fetchImpl, config, request, timeoutMs = 180_000 }) {
+export async function requestTrial({ fetchImpl, config, request, timeoutMs = 300_000 }) {
   if (
     !config?.token ||
     (!DEVICE_TOKEN.test(config.token) && !/^[A-Za-z0-9_.-]{32,256}$/.test(config.token))

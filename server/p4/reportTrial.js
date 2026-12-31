@@ -46,7 +46,7 @@ function contextOf({ sources = [], financialSources = [], facts = [], memo = '' 
     !Array.isArray(sources) ||
     sources.length > 8 ||
     !Array.isArray(financialSources) ||
-    financialSources.length > 8 ||
+    financialSources.length > 9 ||
     !Array.isArray(facts) ||
     facts.length > 250
   )
@@ -214,8 +214,103 @@ function editorialChanges(list, ctx) {
  * necessary but not sufficient to establish a claim: human review remains required.
  * Missing evidence downgrades a positive/negative judgment to "defer".
  */
+const STANCES = ['supports', 'challenges', 'neutral']
+export function normalizeComparison(raw) {
+  if (raw == null) return null
+  if (
+    !['ok', 'unavailable'].includes(raw.status) ||
+    typeof raw.currentId !== 'string' ||
+    typeof raw.previous?.id !== 'string' ||
+    !Array.isArray(raw.changes) ||
+    raw.changes.length > 14 ||
+    !Number.isFinite(Date.parse(raw.previous.publishedAt))
+  )
+    fail('COMPARISON')
+  const ids = new Set()
+  return {
+    status: raw.status,
+    currentId: raw.currentId,
+    previous: {
+      id: raw.previous.id,
+      title: text(raw.previous.title, 250),
+      url: safeUrl(raw.previous.url),
+      publishedAt: raw.previous.publishedAt
+    },
+    changes: raw.changes.map((c) => {
+      if (
+        !/^w\d{1,2}$/.test(c?.id || '') ||
+        ids.has(c.id) ||
+        !['changed', 'new', 'removed'].includes(c.kind) ||
+        (c.kind === 'new') !== (c.before == null) ||
+        (c.kind === 'removed') !== (c.after == null)
+      )
+        fail('COMPARISON')
+      ids.add(c.id)
+      return {
+        id: c.id,
+        kind: c.kind,
+        before: c.before == null ? null : text(c.before, 240),
+        after: c.after == null ? null : text(c.after, 240)
+      }
+    })
+  }
+}
+
+// Findings explained by the model. A number in a finding must be in the exact
+// excerpt cited for that finding, not merely somewhere in the filing.
+function insightOf(raw, ctx, comparison) {
+  if (raw == null) return null
+  const cited = (value, max, evidence) => {
+    const out = prose(value, max, ctx)
+    const allowed = new Set(numberTokens(evidence.quote).map(normNumber))
+    for (const n of numberTokens(out)) if (!allowed.has(normNumber(n))) fail('NUMBER')
+    return out
+  }
+  if (
+    !Array.isArray(raw.drivers) ||
+    !raw.drivers.length ||
+    raw.drivers.length > 3 ||
+    !Array.isArray(raw.wording) ||
+    raw.wording.length > 3 ||
+    !Array.isArray(raw.breakers) ||
+    raw.breakers.length > 2
+  )
+    fail('INSIGHT')
+  const drivers = raw.drivers.map((d) => {
+    if (!STANCES.includes(d?.stance)) fail('INSIGHT')
+    const evidence = citation(d.evidence, ctx)
+    return {
+      headline: cited(d.headline, 44, evidence),
+      body: cited(d.body, 180, evidence),
+      stance: ctx.memo ? d.stance : 'neutral',
+      evidence
+    }
+  })
+  const changes = new Map((comparison?.changes || []).map((c) => [c.id, c]))
+  const used = new Set()
+  const wording = raw.wording.map((w) => {
+    if (!changes.has(w?.changeId) || used.has(w.changeId)) fail('INSIGHT')
+    used.add(w.changeId)
+    const c = changes.get(w.changeId)
+    return {
+      changeId: w.changeId,
+      meaning: cited(w.meaning, 130, { quote: (c.before || '') + ' ' + (c.after || '') })
+    }
+  })
+  const breakers = raw.breakers.map((b) => {
+    const evidence = citation(b?.evidence, ctx)
+    return {
+      condition: cited(b.condition, 100, evidence),
+      why: cited(b.why, 130, evidence),
+      evidence
+    }
+  })
+  return { drivers, wording, breakers }
+}
+
 export function validateTrialNarrative(draft, input) {
   const ctx = contextOf(input)
+  const insight = insightOf(draft?.insight, ctx, normalizeComparison(input.comparison))
   if (!draft || !draft.view || !opinions.includes(draft.view.verdict)) fail('SCHEMA')
   const support = evidence(draft.view.support || [], ctx)
   const reconsider = evidence(draft.view.reconsider || [], ctx)
@@ -230,11 +325,11 @@ export function validateTrialNarrative(draft, input) {
   // Each generated narrative block must point to an exact source excerpt.
   // Matching establishes provenance only, not semantic entailment.
   const citations = {}
-  for (const key of ['title', 'summary', 'comment', 'conclusion'])
+  for (const key of ['title', 'summary', 'comment', ...(insight ? [] : ['conclusion'])])
     citations[key] = citation(draft.citations?.[key], ctx)
   if (draft.view.revision) citations.revision = citation(draft.citations?.revision, ctx)
   if (draft.view.unverified) citations.unverified = citation(draft.citations?.unverified, ctx)
-  const revision = prose(draft.view.revision || '', 42, ctx, true)
+  const revision = prose(draft.view.revision || '', insight ? 64 : 42, ctx, true)
   if (revision && !['revise', 'reset'].includes(verdict)) fail('REVISION')
   if (!Array.isArray(draft.checkpoints) || draft.checkpoints.length > 3) fail('CHECKPOINT')
   const checkpoints = draft.checkpoints.map((c) => ({
@@ -244,14 +339,14 @@ export function validateTrialNarrative(draft, input) {
     evidence: citation(c.evidence, ctx)
   }))
   return {
-    title: prose(draft.title, 28, ctx),
-    summary: prose(draft.summary, 130, ctx),
+    title: prose(draft.title, insight ? 44 : 28, ctx),
+    summary: prose(draft.summary, insight ? 220 : 130, ctx),
     view: {
       verdict,
       support,
       reconsider,
-      supportNote: editorialNote(draft.view.supportNote, support, ctx),
-      reconsiderNote: editorialNote(draft.view.reconsiderNote, reconsider, ctx),
+      supportNote: insight ? null : editorialNote(draft.view.supportNote, support, ctx),
+      reconsiderNote: insight ? null : editorialNote(draft.view.reconsiderNote, reconsider, ctx),
       memoMarks: memoAnnotations(
         draft.view.memoMarks,
         support,
@@ -260,13 +355,14 @@ export function validateTrialNarrative(draft, input) {
         ctx
       ),
       changes: editorialChanges(draft.view.changes, ctx),
-      comment: prose(draft.view.comment, 90, ctx),
-      unverified: prose(draft.view.unverified || '', 90, ctx, true),
+      comment: prose(draft.view.comment, insight ? 150 : 90, ctx),
+      unverified: prose(draft.view.unverified || '', insight ? 130 : 90, ctx, true),
       revision: ['revise', 'reset'].includes(verdict) ? revision : ''
     },
     checkpoints,
     citations,
-    conclusion: prose(draft.conclusion, 45, ctx)
+    conclusion: insight ? '' : prose(draft.conclusion, 45, ctx),
+    ...(insight ? { insight } : {})
   }
 }
 
@@ -653,6 +749,592 @@ export function comparableMargins(facts) {
   return { value: current.value, ...refFields(current), yoy: diff(y), qoq: diff(q) }
 }
 
+// Growth and margin of the latest quarter, or null if it cannot be verified.
+export function financialSnapshot(facts) {
+  const revenue = facts
+    .filter((f) => f.metric === 'revenue' && quarterRange(f))
+    .sort((a, b) => a.end.localeCompare(b.end))
+  const margins = comparableMargins(facts)
+  const current = revenue.at(-1)
+  if (!current) return null
+  return {
+    end: current.end,
+    revenueYoY: comparableChanges(revenue).yoy?.value ?? null,
+    margin: margins?.value ?? null,
+    marginYoY: margins?.yoy?.value ?? null
+  }
+}
+
+// Split the change in operating income into revenue and cost. All arithmetic
+// is on reported quarters of the same scope and unit; year-on-year is preferred
+// because it removes seasonality.
+export function profitBridge(facts) {
+  const rows = (metric) =>
+    facts
+      .filter((f) => f.metric === metric && quarterRange(f))
+      .sort((a, b) => a.end.localeCompare(b.end))
+  const revenue = rows('revenue'),
+    income = rows('operatingIncome')
+  const r = revenue.at(-1),
+    o = income.at(-1)
+  if (!r || !o || r.end !== o.end || r.unit !== o.unit || r.scope !== o.scope || r.value <= 0)
+    return null
+  const pairs = revenue
+    .slice(0, -1)
+    .map((x) => ({ r: x, o: income.find((y) => y.end === x.end) }))
+    .filter(
+      (x) =>
+        x.o &&
+        x.r.value > 0 &&
+        [x.r, x.o].every((y) => y.unit === r.unit && y.scope === r.scope && y.end < r.end)
+    )
+  const days = (a, b) => (Date.parse(a) - Date.parse(b)) / 86400000
+  const yoy = pairs.find((x) => Math.abs(days(r.end, x.r.end) - 365.25) <= 7)
+  const qoq = pairs.find((x) => days(r.start, x.r.end) === 1)
+  const base = yoy || qoq
+  if (!base) return null
+  const cost = r.value - o.value,
+    baseCost = base.r.value - base.o.value
+  if (cost <= 0 || baseCost <= 0) return null
+  const revenueRate = (100 * (r.value - base.r.value)) / base.r.value,
+    costRate = (100 * (cost - baseCost)) / baseCost
+  const up = o.value > base.o.value,
+    down = o.value < base.o.value
+  let pattern = null
+  if (base.o.value > 0 && o.value > 0) {
+    if (revenueRate > 0 && costRate > revenueRate)
+      pattern = down ? 'costDown' : up ? 'costUp' : null
+    else if (revenueRate > 0 && costRate < revenueRate && up)
+      pattern = costRate > 0 ? 'leverage' : 'bothGood'
+    else if (revenueRate < 0 && down) pattern = costRate > 0 ? 'squeeze' : 'stickyCost'
+    else if (revenueRate < 0 && up) pattern = 'costCut'
+  }
+  return {
+    basis: yoy ? 'yoy' : 'qoq',
+    unit: r.unit,
+    before: base.o.value,
+    revenueChange: r.value - base.r.value,
+    costChange: cost - baseCost,
+    after: o.value,
+    revenueRate,
+    costRate,
+    pattern,
+    sourceIds: uniqueRefs([r, o, base.r, base.o].flatMap(factRefs))
+  }
+}
+
+const insightText = {
+  ko: {
+    trend: '분기 흐름',
+    marginChange: '이익률 변화',
+    period: '기준',
+    peerCount: '비교한 {n}곳 중 {k}곳은 1년 전보다 이익률이 올랐습니다.',
+    why: '이익은 왜 변했나',
+    wording: '지난 공시와 달라진 말',
+    breakers: '이 관점이 틀렸다고 볼 조건',
+    watch: '다음 공시에서 확인할 조건',
+    supports: '관점과 맞음',
+    challenges: '관점과 어긋남',
+    neutral: '참고',
+    changed: '바뀜',
+    new: '새로 나옴',
+    removed: '사라짐',
+    before: '이전',
+    after: '이번',
+    noChange: '의미 있는 문구 변화를 찾지 못했습니다.',
+    unavailable: '지난 공시를 불러오지 못해 비교하지 못했습니다.',
+    yoy: '1년 전',
+    qoq: '전 분기',
+    versus: { yoy: '1년 전 같은 분기 대비', qoq: '전 분기 대비' },
+    revenue: '매출',
+    cost: '비용',
+    income: '영업이익',
+    now: '이번',
+    costNote: '비용 = 매출 − 영업이익',
+    company: '회사',
+    growth: '매출 증가율',
+    margin: '영업이익률',
+    self: '이 회사',
+    patterns: {
+      costDown: '매출은 늘었지만 비용이 더 빨리 늘어 이익이 줄었습니다.',
+      costUp: '이익은 늘었지만 비용이 매출보다 빨리 늘어 이익률은 낮아졌습니다.',
+      leverage: '비용이 매출보다 천천히 늘어 이익이 늘었습니다.',
+      bothGood: '매출이 늘고 비용은 늘지 않아 이익이 늘었습니다.',
+      squeeze: '매출이 줄고 비용은 늘어 이익이 줄었습니다.',
+      stickyCost: '비용을 줄인 폭이 매출 감소폭보다 작아 이익이 줄었습니다.',
+      costCut: '매출은 줄었지만 비용을 더 많이 줄여 이익이 늘었습니다.'
+    }
+  },
+  en: {
+    trend: 'Quarterly trend',
+    marginChange: 'Margin change',
+    period: 'Period',
+    peerCount: '{k} of {n} compared companies raised their margin from a year ago.',
+    why: 'Why profit changed',
+    wording: 'What the filing now says differently',
+    breakers: 'What would prove this view wrong',
+    watch: 'What to check in the next filing',
+    supports: 'Fits my view',
+    challenges: 'Against my view',
+    neutral: 'Context',
+    changed: 'Changed',
+    new: 'New',
+    removed: 'Removed',
+    before: 'Before',
+    after: 'Now',
+    noChange: 'No meaningful wording change was found.',
+    unavailable: 'The previous filing could not be retrieved for comparison.',
+    yoy: '1 yr ago',
+    qoq: 'Prior qtr',
+    versus: { yoy: 'vs. the same quarter a year ago', qoq: 'vs. the prior quarter' },
+    revenue: 'Revenue',
+    cost: 'Costs',
+    income: 'Op. income',
+    now: 'Now',
+    costNote: 'Costs = revenue − operating income',
+    company: 'Company',
+    growth: 'Revenue growth',
+    margin: 'Op. margin',
+    self: 'This company',
+    patterns: {
+      costDown: 'Revenue rose, but costs rose faster, so profit fell.',
+      costUp: 'Profit rose, but costs grew faster than revenue, so the margin fell.',
+      leverage: 'Costs grew more slowly than revenue, so profit rose.',
+      bothGood: 'Revenue rose without higher costs, so profit rose.',
+      squeeze: 'Revenue fell while costs rose, so profit fell.',
+      stickyCost: 'Costs were cut by less than revenue fell, so profit fell.',
+      costCut: 'Revenue fell, but costs were cut by more, so profit rose.'
+    }
+  },
+  ja: {
+    trend: '四半期の推移',
+    marginChange: '利益率の変化',
+    period: '時点',
+    peerCount: '比較した{n}社のうち{k}社は1年前より利益率が上がりました。',
+    why: '利益はなぜ変わったか',
+    wording: '前回の開示から変わった表現',
+    breakers: 'この見方が誤りと言える条件',
+    watch: '次の開示で確認する条件',
+    supports: '見方と一致',
+    challenges: '見方と不一致',
+    neutral: '参考',
+    changed: '変更',
+    new: '新規',
+    removed: '削除',
+    before: '前回',
+    after: '今回',
+    noChange: '意味のある表現の変化は見つかりませんでした。',
+    unavailable: '前回の開示を取得できず、比較できませんでした。',
+    yoy: '1年前',
+    qoq: '前四半期',
+    versus: { yoy: '前年同期比', qoq: '前四半期比' },
+    revenue: '売上高',
+    cost: '費用',
+    income: '営業利益',
+    now: '今回',
+    costNote: '費用 = 売上高 − 営業利益',
+    company: '会社',
+    growth: '売上成長率',
+    margin: '営業利益率',
+    self: 'この会社',
+    patterns: {
+      costDown: '売上は増えましたが、費用がより速く増えて利益は減りました。',
+      costUp: '利益は増えましたが、費用が売上より速く増え、利益率は下がりました。',
+      leverage: '費用の伸びが売上より小さく、利益が増えました。',
+      bothGood: '売上が増え、費用は増えず、利益が増えました。',
+      squeeze: '売上が減り、費用は増えて、利益が減りました。',
+      stickyCost: '費用の削減幅が売上の減少幅より小さく、利益が減りました。',
+      costCut: '売上は減りましたが、費用をそれ以上に減らし、利益が増えました。'
+    }
+  },
+  ar: {
+    trend: 'مسار الأرباع',
+    marginChange: 'تغير الهامش',
+    period: 'الفترة',
+    peerCount: 'رفعت {k} من {n} شركات هامشها مقارنة بالعام السابق.',
+    why: 'لماذا تغير الربح',
+    wording: 'ما تغير في صياغة الإفصاح',
+    breakers: 'ما الذي يثبت خطأ هذا المنظور',
+    watch: 'ما يجب التحقق منه في الإفصاح التالي',
+    supports: 'يتفق مع منظوري',
+    challenges: 'يخالف منظوري',
+    neutral: 'للعلم',
+    changed: 'تغيّر',
+    new: 'جديد',
+    removed: 'حُذف',
+    before: 'سابقًا',
+    after: 'الآن',
+    noChange: 'لم يُعثر على تغيير مهم في الصياغة.',
+    unavailable: 'تعذر جلب الإفصاح السابق للمقارنة.',
+    yoy: 'قبل عام',
+    qoq: 'الربع السابق',
+    versus: { yoy: 'مقارنة بالربع نفسه قبل عام', qoq: 'مقارنة بالربع السابق' },
+    revenue: 'الإيرادات',
+    cost: 'التكاليف',
+    income: 'الربح التشغيلي',
+    now: 'الآن',
+    costNote: 'التكاليف = الإيرادات − الربح التشغيلي',
+    company: 'الشركة',
+    growth: 'نمو الإيرادات',
+    margin: 'هامش التشغيل',
+    self: 'هذه الشركة',
+    patterns: {
+      costDown: 'ارتفعت الإيرادات لكن التكاليف ارتفعت أسرع فانخفض الربح.',
+      costUp: 'ارتفع الربح لكن التكاليف نمت أسرع من الإيرادات فانخفض الهامش.',
+      leverage: 'نمت التكاليف أبطأ من الإيرادات فارتفع الربح.',
+      bothGood: 'ارتفعت الإيرادات دون زيادة التكاليف فارتفع الربح.',
+      squeeze: 'انخفضت الإيرادات وارتفعت التكاليف فانخفض الربح.',
+      stickyCost: 'خُفضت التكاليف بأقل من تراجع الإيرادات فانخفض الربح.',
+      costCut: 'انخفضت الإيرادات لكن التكاليف خُفضت أكثر فارتفع الربح.'
+    }
+  }
+}
+export function bridgeStatement(bridge, locale) {
+  return bridge?.pattern ? insightText[locale]?.patterns[bridge.pattern] || null : null
+}
+
+const signed = (v, digits = 1) =>
+  v == null ? '–' : (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(digits)
+const magnitudes = {
+  ko: { 3: '천', 6: '백만', 9: '십억', 12: '조' },
+  en: { 3: 'thousand', 6: 'million', 9: 'billion', 12: 'trillion' },
+  ja: { 3: '千', 6: '百万', 9: '十億', 12: '兆' },
+  ar: { 3: 'ألف', 6: 'مليون', 9: 'مليار', 12: 'تريليون' }
+}
+// Scale by operating income so that small profits stay readable beside revenue.
+function moneyScale(incomes, unit, lang) {
+  const rows = incomes.map((value) => ({ value, unit }))
+  const scale = chartScale(rows, lang)
+  if (!scale.label.includes('×10^')) return scale
+  const word = magnitudes[lang][Math.round(Math.log10(scale.scale))]
+  return word ? { ...scale, label: word + ' ' + unit } : scale
+}
+const money = (value, scale, digits) =>
+  new Intl.NumberFormat('en-US', {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits
+  }).format(value / scale.scale)
+const moneyDigits = (values, scale) => {
+  const max = Math.max(...values.map((v) => Math.abs(v / scale.scale)))
+  return max >= 100 ? 0 : max >= 10 ? 1 : 2
+}
+function bridgeSvg(b, t, lang) {
+  const scale = moneyScale([b.before, b.after], b.unit, lang)
+  const digits = moneyDigits([b.before, b.after], scale)
+  const peak = b.before + b.revenueChange
+  const steps = [
+    { label: t[b.basis], from: 0, to: b.before, value: b.before, kind: 'total' },
+    { label: t.revenue, from: b.before, to: peak, value: b.revenueChange, kind: 'step' },
+    { label: t.cost, from: peak, to: b.after, value: -b.costChange, kind: 'step' },
+    { label: t.now, from: 0, to: b.after, value: b.after, kind: 'total' }
+  ]
+  const W = 400,
+    H = 96,
+    top = 14,
+    bottom = 80
+  const lo = Math.min(0, ...steps.flatMap((s) => [s.from, s.to])),
+    hi = Math.max(0, ...steps.flatMap((s) => [s.from, s.to]))
+  const y = (v) => top + ((hi - v) / (hi - lo || 1)) * (bottom - top)
+  const mark = (s) =>
+    (s.kind === 'step' && s.value > 0 ? '+' : s.value < 0 ? '−' : '') +
+    money(Math.abs(s.value), scale, digits)
+  return (
+    '<svg class="bridge" viewBox="0 0 ' +
+    W +
+    ' ' +
+    H +
+    '" role="img" direction="ltr">' +
+    steps
+      .map((s, i) => {
+        const x = 50 + i * 100,
+          a = y(Math.max(s.from, s.to)),
+          h = Math.max(1, Math.abs(y(s.from) - y(s.to)))
+        const color =
+          s.kind === 'total' ? (i ? '#15171c' : '#b0b6c1') : s.value >= 0 ? '#1f4fd1' : '#b3261e'
+        return (
+          '<rect x="' +
+          (x - 24) +
+          '" y="' +
+          a.toFixed(1) +
+          '" width="48" height="' +
+          h.toFixed(1) +
+          '" fill="' +
+          color +
+          '"/>' +
+          (i < 3
+            ? '<line x1="' +
+              (x + 24) +
+              '" x2="' +
+              (x + 76) +
+              '" y1="' +
+              y(s.to).toFixed(1) +
+              '" y2="' +
+              y(s.to).toFixed(1) +
+              '" stroke="#8b929e" stroke-width=".6"/>'
+            : '') +
+          '<text x="' +
+          x +
+          '" y="' +
+          (a - 3).toFixed(1) +
+          '" text-anchor="middle" font-size="9.5" font-weight="700">' +
+          esc(mark(s)) +
+          '</text><text x="' +
+          x +
+          '" y="92" text-anchor="middle" font-size="9" fill="#5a606b">' +
+          esc(s.label) +
+          '</text>'
+        )
+      })
+      .join('') +
+    '</svg><p class="web-meta">' +
+    esc(t.income) +
+    ', ' +
+    esc(scale.label) +
+    ' · ' +
+    esc(t.versus[b.basis]) +
+    ' · ' +
+    esc(t.costNote) +
+    '</p>'
+  )
+}
+
+function quarterTable(facts, lang) {
+  const t = insightText[lang]
+  const pick = (metric) => facts.filter((f) => f.metric === metric && quarterRange(f))
+  const revenue = pick('revenue'),
+    income = pick('operatingIncome')
+  const ends = [...new Set(revenue.map((f) => f.end))].sort().slice(-5)
+  if (ends.length < 2) return ''
+  const at = (list, end) => list.find((f) => f.end === end)
+  const shown = income.filter((f) => ends.includes(f.end)).map((f) => f.value)
+  const scale = moneyScale(
+    shown.length ? shown : revenue.map((f) => f.value),
+    revenue[0].unit,
+    lang
+  )
+  const digits = moneyDigits(shown.length ? shown : revenue.map((f) => f.value), scale)
+  const cells = (get) => ends.map((e) => '<td><bdi>' + get(e) + '</bdi></td>').join('')
+  const value = (list) => (e) => {
+    const f = at(list, e)
+    return f ? money(f.value, scale, digits) : '–'
+  }
+  return (
+    '<table class="trend"><tr><th>' +
+    esc(scale.label) +
+    '</th>' +
+    ends.map((e) => '<th>' + esc(periodLabel(at(revenue, e))) + '</th>').join('') +
+    '</tr><tr><td>' +
+    esc(t.revenue) +
+    '</td>' +
+    cells(value(revenue)) +
+    '</tr><tr><td>' +
+    esc(t.income) +
+    '</td>' +
+    cells(value(income)) +
+    '</tr><tr><td>' +
+    esc(t.margin) +
+    '</td>' +
+    cells((e) => {
+      const r = at(revenue, e),
+        o = at(income, e)
+      return r && o && r.value > 0 ? ((100 * o.value) / r.value).toFixed(1) + '%' : '–'
+    }) +
+    '</tr></table>'
+  )
+}
+
+const tag = (kind, label) => '<span class="tag tag-' + kind + '">' + esc(label) + '</span>'
+
+// Fixed one-page order: conclusion, my view beside the numbers, causes, changed
+// wording, conditions that would prove the view wrong, then reference material.
+function insightBody({
+  n,
+  ctx,
+  comparison,
+  web,
+  view,
+  details,
+  coverage,
+  glossary,
+  company,
+  ids,
+  cite,
+  lang
+}) {
+  const t = insightText[lang],
+    b = profitBridge(ctx.facts),
+    statement = bridgeStatement(b, lang),
+    { drivers, wording, breakers } = n.insight
+  // Without a comparable profit, still show verified revenue growth.
+  const growth = b ? null : financialSnapshot(ctx.facts)?.revenueYoY
+  const numbers =
+    (statement ? '<p class="finding">' + esc(statement) + '</p>' : '') +
+    (b
+      ? '<p class="rates">' +
+        esc(t.revenue) +
+        ' <bdi>' +
+        signed(b.revenueRate) +
+        '%</bdi> · ' +
+        esc(t.cost) +
+        ' <bdi>' +
+        signed(b.costRate) +
+        '%</bdi>' +
+        sourceLinks(ids, b.sourceIds) +
+        '</p>'
+      : growth != null
+        ? '<p class="rates">' +
+          esc(t.revenue) +
+          ' <bdi>' +
+          signed(growth) +
+          '%</bdi> · ' +
+          esc(t.versus.yoy) +
+          '</p>'
+        : '') +
+    (b ? bridgeSvg(b, t, lang) : '')
+  const table =
+    quarterTable(ctx.facts, lang) || '<p class="web-meta">' + esc(editorial[lang].missing) + '</p>'
+  const pair = (left, right) =>
+    '<section class="pair"><div>' + left + '</div><div>' + right + '</div></section>'
+  const causes =
+    '<section class="block"><h2>' +
+    esc(t.why) +
+    '</h2><div class="drivers">' +
+    drivers
+      .map(
+        (d) =>
+          '<div><p><b>' +
+          esc(d.headline) +
+          '</b></p><p>' +
+          esc(d.body) +
+          cite(d.evidence) +
+          (ctx.memo ? ' ' + tag(d.stance, t[d.stance]) : '') +
+          '</p>' +
+          '</div>'
+      )
+      .join('') +
+    '</div></section>'
+  const changes = new Map((comparison?.changes || []).map((c) => [c.id, c]))
+  const quoted = (label, value, id, cls) =>
+    '<div class="' +
+    cls +
+    '"><small>' +
+    esc(label) +
+    '</small>' +
+    (value ? ' ' + esc(value) + sourceLinks(ids, [id]) : ' –') +
+    '</div>'
+  const said = comparison
+    ? '<section class="block"><h2>' +
+      esc(t.wording) +
+      '</h2>' +
+      (comparison.status === 'unavailable' || !wording.length
+        ? '<p class="web-meta">' +
+          esc(comparison.status === 'unavailable' ? t.unavailable : t.noChange) +
+          '</p>'
+        : wording
+            .map((w) => {
+              const c = changes.get(w.changeId)
+              return (
+                '<div class="change"><p><b>' +
+                esc(w.meaning) +
+                '</b> ' +
+                tag('neutral', t[c.kind]) +
+                '</p><div class="quotes">' +
+                quoted(t.before, c.before, comparison.previous.id, 'was') +
+                quoted(t.after, c.after, comparison.currentId, 'is') +
+                '</div></div>'
+              )
+            })
+            .join('')) +
+      '</section>'
+    : ''
+  const wrong =
+    (breakers.length
+      ? '<h2>' +
+        esc(ctx.memo ? t.breakers : t.watch) +
+        '</h2><ol class="breakers">' +
+        breakers
+          .map(
+            (x) =>
+              '<li><b>' + esc(x.condition) + '</b><br>' + esc(x.why) + cite(x.evidence) + '</li>'
+          )
+          .join('') +
+        '</ol>'
+      : '') +
+    (n.view.unverified
+      ? '<p class="open"><b>' +
+        esc(editorial[lang].unknown) +
+        '</b> ' +
+        esc(n.view.unverified) +
+        cite(n.citations.unverified) +
+        '</p>'
+      : '')
+  const w = webLabels[lang]
+  const peers = web
+    ? '<h2>' + esc(w.peers) + '</h2>' + peerBlock(web, financialSnapshot(ctx.facts), company, lang)
+    : ''
+  const news = web
+    ? '<section class="block"><h2>' +
+      esc(w.news) +
+      ' <small>' +
+      esc(w.note) +
+      '</small></h2>' +
+      newsBlock(web, lang) +
+      '</section>'
+    : ''
+  const terms = glossary.length
+    ? '<p class="terms"><b>' +
+      esc(editorial[lang].terms) +
+      '</b> ' +
+      glossary
+        .slice(0, 5)
+        .map(
+          (g) =>
+            '<span><b><bdi>' +
+            esc(text(g.term, 40)) +
+            '</bdi></b> ' +
+            esc(text(g.definition, 120)) +
+            '</span>'
+        )
+        .join(' ') +
+      '</p>'
+    : ''
+  const refs =
+    '<p class="refs"><b>' +
+    esc(editorial[lang].sources) +
+    '</b> ' +
+    [...ctx.byId.values()]
+      .map(
+        (x) =>
+          '<span id="src-' +
+          ids.get(x.id) +
+          '">[' +
+          ids.get(x.id) +
+          '] <a href="' +
+          esc(x.url) +
+          '">' +
+          esc(x.title) +
+          '</a> ' +
+          esc(x.publishedAt.slice(0, 10)) +
+          '</span>'
+      )
+      .join(' ') +
+    '</p>'
+  return (
+    '<p class="lead">' +
+    esc(n.summary) +
+    cite(n.citations.summary) +
+    '</p>' +
+    (ctx.memo ? pair(view + details, numbers + table) : pair(numbers, table + details)) +
+    causes +
+    said +
+    (peers ? pair(wrong, peers) : wrong ? '<section class="block">' + wrong + '</section>' : '') +
+    news +
+    terms +
+    coverage +
+    refs
+  )
+}
+
 function sourceLinks(ids, refs) {
   const n = uniqueRefs(refs)
     .map((id) => ids.get(id))
@@ -900,7 +1582,6 @@ const webLabels = {
     peers: '함께 볼 회사',
     note: '웹 검색 참고 자료이며 공시 근거와 판단에는 쓰지 않았습니다. 추천이 아닙니다.',
     undated: '날짜 미확인',
-    industry: '같은 업종 코드',
     none: '확인된 항목 없음',
     failed: '불러오지 못함'
   },
@@ -909,7 +1590,6 @@ const webLabels = {
     peers: 'Similar companies',
     note: 'Web search reference only. Not used as filing evidence or in the assessment. Not a recommendation.',
     undated: 'Date unconfirmed',
-    industry: 'Same industry code',
     none: 'No verified items',
     failed: 'Could not be retrieved'
   },
@@ -918,7 +1598,6 @@ const webLabels = {
     peers: '似た事業の会社',
     note: 'ウェブ検索による参考情報で、開示の根拠や判断には使っていません。推奨ではありません。',
     undated: '日付未確認',
-    industry: '同じ業種コード',
     none: '確認できた項目なし',
     failed: '取得できませんでした'
   },
@@ -927,7 +1606,6 @@ const webLabels = {
     peers: 'شركات مشابهة',
     note: 'مرجع من البحث على الويب فقط، ولم يُستخدم كدليل إفصاح أو في التقييم. ليست توصية.',
     undated: 'التاريخ غير مؤكد',
-    industry: 'رمز القطاع نفسه',
     none: 'لا توجد عناصر مؤكدة',
     failed: 'تعذر الجلب'
   }
@@ -949,6 +1627,17 @@ function webUrl(raw) {
     return u.href
   } catch {
     return null
+  }
+}
+
+function normalizeSnapshot(m) {
+  const n = (v) => (typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e5 ? v : null)
+  if (!m || !/^\d{4}-\d{2}-\d{2}$/.test(m.end || '')) return null
+  return {
+    end: m.end,
+    revenueYoY: n(m.revenueYoY),
+    margin: n(m.margin),
+    marginYoY: n(m.marginYoY)
   }
 }
 
@@ -997,7 +1686,8 @@ export function normalizeWebContext(raw) {
       name: clean(c.name),
       reason: clean(c.reason),
       url,
-      sameIndustry: c.sameIndustry === true
+      sameIndustry: c.sameIndustry === true,
+      metrics: normalizeSnapshot(c.metrics)
     })
     if (peers.length === 3) break
   }
@@ -1007,53 +1697,102 @@ export function normalizeWebContext(raw) {
   return { news, peers, issues }
 }
 
-function webSection(web, lang) {
-  if (!web) return ''
-  const w = webLabels[lang]
-  const host = (url) => new URL(url).hostname.replace(/^www\./, '')
-  const link = (url) => '<a href="' + esc(url) + '">' + esc(host(url)) + '</a>'
-  const column = (key, rows) =>
-    '<div><h3>' +
-    esc(w[key]) +
-    '</h3>' +
-    (rows.length
-      ? rows.join('')
-      : '<p class="web-meta">' + esc(web.issues.includes(key) ? w.failed : w.none) + '</p>') +
-    '</div>'
+const webHost = (url) => new URL(url).hostname.replace(/^www\./, '')
+const webLink = (url) => '<a href="' + esc(url) + '">' + esc(webHost(url)) + '</a>'
+const webEmpty = (web, key, lang) =>
+  '<p class="web-meta">' +
+  esc(web.issues.includes(key) ? webLabels[lang].failed : webLabels[lang].none) +
+  '</p>'
+function newsBlock(web, lang) {
+  if (!web.news.length) return webEmpty(web, 'news', lang)
+  const items = web.news
+    .map(
+      (n) =>
+        '<div><p class="news"><b>' +
+        esc(n.headline) +
+        '</b><br>' +
+        esc(n.summary) +
+        ' <span class="web-meta">' +
+        webLink(n.url) +
+        ' · ' +
+        esc(n.publishedAt || webLabels[lang].undated) +
+        '</span></p></div>'
+    )
+    .join('')
+  return '<div class="drivers">' + items + '</div>'
+}
+function peerTable(web, own, company, lang) {
+  const known = web.peers.filter((p) => p.metrics)
+  if (!known.length)
+    return (
+      '<p class="web-meta">' +
+      web.peers.map((p) => esc(p.name + ' ' + p.symbol)).join(' · ') +
+      '</p>'
+    )
+  const t = insightText[lang]
+  const pct = (v, unit = '%') => (v == null ? '–' : '<bdi>' + signed(v) + unit + '</bdi>')
+  const row = (name, m, self, symbol = '') =>
+    '<tr' +
+    (self ? ' class="self"' : '') +
+    '><td><bdi>' +
+    esc(name) +
+    '</bdi>' +
+    (symbol ? ' <small>' + esc(symbol) + '</small>' : '') +
+    '</td><td>' +
+    pct(m?.revenueYoY) +
+    '</td><td>' +
+    (m?.margin == null ? '–' : '<bdi>' + m.margin.toFixed(1) + '%</bdi>') +
+    '</td><td>' +
+    pct(m?.marginYoY, '%p') +
+    '</td><td>' +
+    esc(m ? periodLabel({ period: m.end }) : '–') +
+    '</td></tr>'
+  const compared = known.filter((p) => p.metrics.marginYoY != null)
+  const up = compared.filter((p) => p.metrics.marginYoY > 0).length
   return (
-    '<section class="web"><div class="web-columns">' +
-    column(
-      'news',
-      web.news.map(
-        (n) =>
-          '<p><b>' +
-          esc(n.headline) +
-          '</b><br>' +
-          esc(n.summary) +
-          ' <span class="web-meta">' +
-          link(n.url) +
-          ' · ' +
-          esc(n.publishedAt || w.undated) +
-          '</span></p>'
-      )
-    ) +
-    column(
-      'peers',
-      web.peers.map(
+    (compared.length
+      ? '<p>' + esc(t.peerCount.replace('{n}', compared.length).replace('{k}', up)) + '</p>'
+      : '') +
+    '<table class="peers"><tr><th>' +
+    [t.company, t.growth, t.margin, t.marginChange, t.period].map(esc).join('</th><th>') +
+    '</th></tr>' +
+    row(company, own, true) +
+    web.peers.map((p) => row(p.name, p.metrics, false, p.symbol)).join('') +
+    '</table>'
+  )
+}
+function peerBlock(web, own, company, lang) {
+  if (!web.peers.length) return webEmpty(web, 'peers', lang)
+  return (
+    peerTable(web, own, company, lang) +
+    web.peers
+      .map(
         (c) =>
-          '<p><b><bdi>' +
+          '<p class="news"><b><bdi>' +
           esc(c.name) +
-          '</bdi></b> <span class="web-meta">' +
-          esc(c.symbol) +
-          (c.sameIndustry ? ' · ' + esc(w.industry) : '') +
-          '</span><br>' +
+          '</bdi></b> ' +
           esc(c.reason) +
           ' <span class="web-meta">' +
-          link(c.url) +
+          webLink(c.url) +
           '</span></p>'
       )
-    ) +
-    '</div><p class="web-meta">' +
+      .join('')
+  )
+}
+
+function webSection(web, lang, own, company) {
+  if (!web) return ''
+  const w = webLabels[lang]
+  return (
+    '<section class="web"><div class="web-columns"><div><h3>' +
+    esc(w.news) +
+    '</h3>' +
+    newsBlock(web, lang) +
+    '</div><div><h3>' +
+    esc(w.peers) +
+    '</h3>' +
+    peerBlock(web, own, company, lang) +
+    '</div></div><p class="web-meta">' +
     esc(w.note) +
     '</p></section>'
   )
@@ -1070,13 +1809,29 @@ export function renderTrialReport({
   financialSources = [],
   narrative,
   localContext = null,
-  webContext = null
+  webContext = null,
+  comparison: rawComparison = null,
+  glossary = []
 }) {
   const lang = Object.hasOwn(labels, locale) ? locale : 'ko',
     l = labels[lang],
     e = editorial[lang]
-  const ctx = contextOf({ memo, facts, sources, financialSources }),
-    n = validateTrialNarrative(narrative, { memo, facts, sources, financialSources })
+  const comparison = normalizeComparison(rawComparison)
+  const n = validateTrialNarrative(narrative, {
+    memo,
+    facts,
+    sources,
+    financialSources,
+    comparison
+  })
+  // The compared filing is a linked reference even if no figure came from it.
+  const references =
+    comparison &&
+    n.insight &&
+    ![...sources, ...financialSources].some((s) => s.id === comparison.previous.id)
+      ? [...financialSources, comparison.previous]
+      : financialSources
+  const ctx = contextOf({ memo, facts, sources, financialSources: references })
   const ids = new Map([...ctx.byId.keys()].map((id, i) => [id, i + 1]))
   const cite = (c) =>
     '<sup><a href="#src-' +
@@ -1154,7 +1909,7 @@ export function renderTrialReport({
         '</li>'
     )
     .join('')
-  const f = financialPanels(ctx.facts, ids, lang)
+  const f = n.insight ? '' : financialPanels(ctx.facts, ids, lang)
   const terms = f.includes('>YoY<')
     ? '<div class="side-block glossary"><b>' +
       esc(e.terms) +
@@ -1174,6 +1929,98 @@ export function renderTrialReport({
         : '') +
       '</div>'
     : ''
+  const view = ctx.memo
+    ? '<section class="mine">' +
+      '<div class="key"><span>' +
+      esc(e.perspective) +
+      version +
+      '</span><span class="legend">' +
+      legend +
+      '</span></div>' +
+      '<p class="memo ' +
+      memoClass +
+      '">' +
+      marked.html +
+      '</p>' +
+      '<div class="op"><b class="verdict">' +
+      esc(verdict) +
+      '</b><div class="why">' +
+      (n.insight ? '' : '<small>' + esc(e.reason) + '</small>') +
+      '<p>' +
+      esc(n.view.comment) +
+      cite(n.citations.comment) +
+      '</p>' +
+      (n.view.revision
+        ? '<div class="fix"><small>' +
+          esc(e.revision) +
+          '</small>' +
+          esc(n.view.revision) +
+          cite(n.citations.revision) +
+          '</div>'
+        : '') +
+      '</div></div>' +
+      localHistory(localContext, e) +
+      '</section>'
+    : ''
+  const web = normalizeWebContext(webContext)
+  const body = n.insight
+    ? insightBody({
+        n,
+        ctx,
+        comparison,
+        web,
+        view,
+        details: localDetails(localContext, e),
+        coverage: coverageNotice(coverage, lang),
+        glossary,
+        company,
+        ids,
+        cite,
+        lang
+      })
+    : '<div class="layout"><main class="main"><p class="lead">' +
+      esc(n.summary) +
+      cite(n.citations.summary) +
+      '</p>' +
+      (ctx.memo
+        ? view +
+          notes(n.view.support, n.view.supportNote, l[3]) +
+          notes(n.view.reconsider, n.view.reconsiderNote, l[4])
+        : '<section class="mine"><h2>' +
+          esc(e.majorChanges) +
+          '</h2>' +
+          n.view.changes
+            .map(
+              (c) => '<h2>' + esc(c.headline) + '</h2><p>' + esc(c.body) + cite(c.evidence) + '</p>'
+            )
+            .join('') +
+          '</section>') +
+      (n.view.unverified
+        ? '<h2>' +
+          esc(e.unknown) +
+          '</h2><p>' +
+          esc(n.view.unverified) +
+          cite(n.citations.unverified) +
+          '</p>'
+        : '') +
+      (checkpoints ? '<h2 class="ruled">' + esc(l[5]) + '</h2>' + checkpoints : '') +
+      '</main><aside class="side">' +
+      localDetails(localContext, e) +
+      (f || '<small>' + esc(e.missing) + '</small>') +
+      terms +
+      coverageNotice(coverage, lang) +
+      '<div class="sources"><b>' +
+      esc(e.sources) +
+      '</b><ol>' +
+      refs +
+      '</ol></div></aside></div>' +
+      webSection(web, lang, financialSnapshot(ctx.facts), company) +
+      '<p class="total"><small>' +
+      esc(l[6]) +
+      '</small>' +
+      esc(n.conclusion) +
+      cite(n.citations.conclusion) +
+      '</p>'
   return (
     '<!doctype html><html lang="' +
     lang +
@@ -1184,7 +2031,9 @@ export function renderTrialReport({
     '<title>' +
     esc(text(company, 100)) +
     '</title><style>' +
-    '@page{size:A4;margin:12mm 14mm 10mm}*{box-sizing:border-box}' +
+    '@page{size:A4;margin:' +
+    (n.insight ? '10mm 14mm' : '12mm 14mm 10mm') +
+    '}*{box-sizing:border-box}' +
     'body{font:400 9.8pt/1.55 "Pretendard","Malgun Gothic","Noto Sans CJK KR",sans-serif;color:#15171c;margin:0;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}' +
     '.top,.key{display:flex;justify-content:space-between;align-items:baseline}.top{font-size:8pt;color:#5a606b;padding-bottom:5px;border-bottom:1px solid #15171c}' +
     '.company{font-size:11pt;font-weight:700;margin-top:12px}.company span,small{font-size:8pt;font-weight:400;color:#5a606b}' +
@@ -1207,91 +2056,29 @@ export function renderTrialReport({
     'td,th{border-top:1px solid #cfd3d9;padding:3px 0;text-align:end}td:first-child,th:first-child{text-align:start}th{font-size:8pt;color:#5a606b;font-weight:400}' +
     '.personal td{font-size:9pt}.down{color:#b3261e}.glossary,.sources,.coverage{font-size:8pt;line-height:1.6;color:#5a606b}.glossary b{display:inline-block;min-width:15mm}.coverage{border-top:1px solid #cfd3d9;margin-bottom:12px;padding-top:5px}' +
     '.sources ol{padding-inline-start:16px;margin:3px 0}.sources a{color:inherit;text-decoration:underline}sup{font-size:6pt;line-height:0;color:#5a606b}a{color:inherit}' +
+    '.block,.pair{border-top:1px solid #15171c;margin-top:7px;padding-top:5px;break-inside:avoid}.block h2,.pair h2{margin:0 0 3px;font-size:11.5pt}.block h2 small{display:inline;margin-inline-start:6px}.pair{display:table;width:100%;table-layout:fixed}.pair>div{display:table-cell;vertical-align:top;width:50%;padding-inline-end:5mm}.pair>div+div{padding-inline:5mm 0;border-inline-start:1px solid #cfd3d9}.pair .mine{border:0;padding:0}.pair .memo{font-size:13.5pt;line-height:1.6;margin:3px 0}.pair .memo.long{font-size:11pt}.pair .verdict{font-size:14pt}' +
+    '.name{font-size:10.5pt;color:#15171c;margin-inline-end:6px}.finding{font-size:9.8pt;font-weight:700;line-height:1.45;margin:0}.rates{color:#5a606b;font-size:9pt;margin:1px 0}.bridge{display:block;width:100%;height:auto}.trend,.peers{font-size:8.5pt;line-height:1.4}.trend{margin-top:4px}.trend td,.trend th,.peers td,.peers th{padding:2px 0}.trend td:last-child,.peers .self td{font-weight:700}' +
+    '.drivers{display:table;width:100%;table-layout:fixed}.drivers>div{display:table-cell;vertical-align:top;padding-inline-end:4mm}.drivers>div:last-child{padding-inline-end:0}.drivers p{margin:0 0 2px;line-height:1.5}' +
+    '.tag{display:inline-block;font-size:7.5pt;font-weight:400;line-height:1.5;padding:0 5px;border:1px solid #8b929e;border-radius:3px;color:#5a606b}.tag-supports{border-color:#1f4fd1;color:#1f4fd1}.tag-challenges{border-color:#b3261e;color:#b3261e}' +
+    '.change{margin-top:5px;break-inside:avoid}.change:first-of-type{margin-top:0}.change p{margin:0 0 2px}.quotes{display:table;width:100%;table-layout:fixed;border-spacing:0}.quotes>div{display:table-cell;width:50%;font-size:8.8pt;line-height:1.5;padding:0 5mm 0 8px;border-inline-start:2px solid #cfd3d9}.quotes .is{border-color:#15171c;padding-inline-end:0}.quotes .was{color:#5a606b}' +
+    '.breakers{margin:2px 0;padding-inline-start:16px;line-height:1.5}.breakers li{margin-top:2px}.open{margin-top:5px;line-height:1.5}.news{margin:3px 0 0;font-size:8.8pt;line-height:1.5}.pair .peers+.news{margin-top:5px}.terms{border-top:1px solid #15171c;margin:7px 0 0;padding-top:5px;font-size:8.8pt;line-height:1.55}.terms span{margin-inline-end:9px}h1.tight{font-size:20pt;margin:7px 0 4px}h1.tight+.lead{margin:0}' +
+    '.refs{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:4px;font-size:8pt;line-height:1.5;color:#5a606b}.refs span{margin-inline-end:6px}.refs a{text-decoration:underline}' +
     '.web{border-top:1px solid #15171c;margin-top:12px;padding-top:6px;font-size:8.8pt;line-height:1.5;break-inside:avoid}.web-columns{display:table;width:100%;table-layout:fixed}.web-columns>div{display:table-cell;vertical-align:top;width:50%}.web-columns>div+div{padding-inline-start:6mm}.web h3{font-size:10pt;margin:0 0 2px}.web-meta{font-size:8pt;color:#5a606b}' +
     'html[lang=ar] body,html[lang=ar] h1,html[lang=ar] .memo{font-family:"Noto Naskh Arabic","Noto Sans Arabic",serif}' +
     '</style></head><body><div class="top"><span>' +
+    (n.insight ? '<b class="name">' + esc(text(company, 100)) + '</b> ' : '') +
     esc(e.report) +
     '</span><span>' +
-    esc(text(asOf, 40)) +
+    esc(n.insight ? text(asOf, 40).slice(0, 10) : text(asOf, 40)) +
     '</span></div>' +
-    '<div class="company">' +
-    esc(text(company, 100)) +
-    '</div><h1>' +
+    (n.insight ? '' : '<div class="company">' + esc(text(company, 100)) + '</div>') +
+    '<h1' +
+    (n.insight ? ' class="tight"' : '') +
+    '>' +
     esc(n.title) +
     cite(n.citations.title) +
     '</h1>' +
-    '<div class="layout"><main class="main"><p class="lead">' +
-    esc(n.summary) +
-    cite(n.citations.summary) +
-    '</p>' +
-    (ctx.memo
-      ? '<section class="mine">' +
-        '<div class="key"><span>' +
-        esc(e.perspective) +
-        version +
-        '</span><span class="legend">' +
-        legend +
-        '</span></div>' +
-        '<p class="memo ' +
-        memoClass +
-        '">' +
-        marked.html +
-        '</p>' +
-        '<div class="op"><b class="verdict">' +
-        esc(verdict) +
-        '</b><div class="why"><small>' +
-        esc(e.reason) +
-        '</small><p>' +
-        esc(n.view.comment) +
-        cite(n.citations.comment) +
-        '</p>' +
-        (n.view.revision
-          ? '<div class="fix"><small>' +
-            esc(e.revision) +
-            '</small>' +
-            esc(n.view.revision) +
-            cite(n.citations.revision) +
-            '</div>'
-          : '') +
-        '</div></div>' +
-        localHistory(localContext, e) +
-        '</section>' +
-        notes(n.view.support, n.view.supportNote, l[3]) +
-        notes(n.view.reconsider, n.view.reconsiderNote, l[4])
-      : '<section class="mine"><h2>' +
-        esc(e.majorChanges) +
-        '</h2>' +
-        n.view.changes
-          .map(
-            (c) => '<h2>' + esc(c.headline) + '</h2><p>' + esc(c.body) + cite(c.evidence) + '</p>'
-          )
-          .join('') +
-        '</section>') +
-    (n.view.unverified
-      ? '<h2>' +
-        esc(e.unknown) +
-        '</h2><p>' +
-        esc(n.view.unverified) +
-        cite(n.citations.unverified) +
-        '</p>'
-      : '') +
-    (checkpoints ? '<h2 class="ruled">' + esc(l[5]) + '</h2>' + checkpoints : '') +
-    '</main><aside class="side">' +
-    localDetails(localContext, e) +
-    (f || '<small>' + esc(e.missing) + '</small>') +
-    terms +
-    coverageNotice(coverage, lang) +
-    '<div class="sources"><b>' +
-    esc(e.sources) +
-    '</b><ol>' +
-    refs +
-    '</ol></div></aside></div>' +
-    webSection(normalizeWebContext(webContext), lang) +
-    '<p class="total"><small>' +
-    esc(l[6]) +
-    '</small>' +
-    esc(n.conclusion) +
-    cite(n.citations.conclusion) +
-    '</p></body></html>'
+    body +
+    '</body></html>'
   )
 }

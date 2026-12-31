@@ -2,7 +2,7 @@ import { authenticate, readLimitedBody } from './analyze.js'
 import { createD1ReportLedger } from '../../lib/reportLedger.js'
 import { createReportService } from '../../../server/p4/reportService.js'
 import { createReportEvidenceCollector } from '../../../server/p4/reportEvidence.js'
-import { createTrialNarrator } from '../../../server/p4/trialNarrator.js'
+import { createTrialNarrator, MODEL_MAX_TOKENS } from '../../../server/p4/trialNarrator.js'
 import { createDartCorpCodeResolver } from '../../../server/p4/filingText.js'
 import {
   createOfficialCompanyLookup,
@@ -168,7 +168,7 @@ export function cappedModelFetch(fetchImpl, config, model) {
       return deny()
     }
     const web = data.plugins !== undefined
-    const maxTokens = web ? WEB_MAX_TOKENS : 1600
+    const maxTokens = web ? WEB_MAX_TOKENS : MODEL_MAX_TOKENS
     if (
       data.model !== model ||
       data.max_tokens !== maxTokens ||
@@ -190,7 +190,7 @@ export function cappedModelFetch(fetchImpl, config, model) {
         maxTokens * config.completionPrice +
         (web ? WEB_FEE_MICROUSD : 0)
     )
-    if (bytes > 160_000 || maxCost > config.maxCallMicroUsd) return deny()
+    if (bytes > 260_000 || maxCost > config.maxCallMicroUsd) return deny()
     return fetchImpl(url, { ...options, body, redirect: 'error' })
   }
 }
@@ -312,6 +312,7 @@ export function createReportApi({
             fetchImpl: modelFetch,
             apiKey: env.OPENROUTER_API_KEY,
             model: env.REPORT_MODEL,
+            snapshot: collector.snapshot,
             lookup: createOfficialCompanyLookup({
               fetchJson,
               resolveDartCorpCode: createDartCorpCodeResolver({

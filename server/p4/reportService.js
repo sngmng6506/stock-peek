@@ -1,7 +1,12 @@
 // One-stock, consented report service. The caller authenticates and reserves
 // quota/cost first. Only validated public evidence and the selected memo reach
 // the narrator; holdings, previous memos and activity are never accepted.
-import { validateTrialNarrative } from './reportTrial.js'
+import {
+  bridgeStatement,
+  normalizeComparison,
+  profitBridge,
+  validateTrialNarrative
+} from './reportTrial.js'
 
 const DAY = 86_400_000
 const fail = (code) => {
@@ -202,10 +207,17 @@ function checkEvidence(evidence, stock, asOf, since) {
       }
     })
   if (new Set(facts.map((f) => f.label)).size > 2) fail('ERR_REPORT_SOURCE')
+  // The compared filing must be official too, and its counterpart must be used.
+  let comparison = null
+  if (evidence.comparison && ids.has(evidence.comparison.currentId)) {
+    comparison = normalizeComparison(evidence.comparison)
+    officialUrl(comparison.previous.url)
+  }
   return {
     sources,
     financialSources,
     facts,
+    ...(comparison ? { comparison } : {}),
     coverage: { status: ambiguous.size ? 'partial' : evidence.coverage.status, issues }
   }
 }
@@ -293,6 +305,7 @@ export function createReportService({
             sources: evidence.sources,
             financialSources: evidence.financialSources,
             facts: evidence.facts,
+            comparison: evidence.comparison,
             feedback
           })
         } catch (error) {
@@ -323,7 +336,8 @@ export function createReportService({
             memo: request.memo.text,
             sources: evidence.sources,
             financialSources: evidence.financialSources,
-            facts: evidence.facts
+            facts: evidence.facts,
+            comparison: evidence.comparison
           })
           break
         } catch (error) {
@@ -338,7 +352,13 @@ export function createReportService({
       let web = null
       if (webContext) {
         const found = await webContext
-          .collect({ stock: request.stock, company, locale: request.locale, asOf })
+          .collect({
+            stock: request.stock,
+            company,
+            locale: request.locale,
+            asOf,
+            finding: bridgeStatement(profitBridge(evidence.facts), request.locale)
+          })
           .catch(() => null)
         web = found?.context || { news: [], peers: [], issues: ['news', 'peers'] }
         for (const usd of found?.charges || Array(webContext.calls || 2).fill(null)) {

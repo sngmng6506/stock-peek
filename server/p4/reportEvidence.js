@@ -3,6 +3,8 @@
 import { createOfficialFilingProvider } from './filings.js'
 import { createDartCorpCodeResolver, createFilingTextProvider } from './filingText.js'
 import { createOfficialSeriesProvider } from './officialSources.js'
+import { compareWording, selectPassages } from './filingInsight.js'
+import { financialSnapshot } from './reportTrial.js'
 
 const DAY = 86400000
 const fail = (code = 'ERR_REPORT_SOURCE_UNAVAILABLE') => {
@@ -10,9 +12,8 @@ const fail = (code = 'ERR_REPORT_SOURCE_UNAVAILABLE') => {
 }
 const normalize = (s) => s.normalize('NFKC').replace(/\s+/gu, ' ').trim()
 
-// One contiguous, verbatim-normalized window is retained. Select a window with
-// financial/business language instead of always taking the cover page. Quotes
-// are matched against this exact text downstream.
+// Keep the filing's most explanatory passages. Every passage is verbatim
+// (normalized) text; quotes are matched against it downstream.
 export function selectFilingWindow(raw, limit = 30000) {
   if (typeof raw !== 'string' || !Number.isSafeInteger(limit) || limit < 1000 || limit > 30000)
     return fail()
@@ -22,34 +23,7 @@ export function selectFilingWindow(raw, limit = 30000) {
     /request rate threshold exceeded|access denied|forbidden 403/i.test(s.slice(0, 300))
   )
     return fail()
-  if (s.length <= limit) return s
-  const terms = [
-    '매출',
-    '영업이익',
-    '사업부문',
-    '위험',
-    '수요',
-    '공급',
-    'revenue',
-    'operating income',
-    'risk factors',
-    'demand',
-    'segment'
-  ]
-  const lower = s.toLowerCase()
-  // Score overlapping windows by term coverage, not repeated keywords.
-  let bestStart = 0,
-    bestScore = -1
-  for (let start = 0; start < s.length; start += Math.floor(limit / 2)) {
-    const window = lower.slice(start, start + limit)
-    const score = terms.reduce((n, term) => n + Number(window.includes(term)), 0)
-    if (score > bestScore) {
-      bestStart = start
-      bestScore = score
-    }
-    if (start + limit >= s.length) break
-  }
-  return s.slice(bestStart, bestStart + limit).trim()
+  return selectPassages(s, limit)
 }
 const date = (s) => typeof s === 'string' && Number.isFinite(Date.parse(s))
 const isPeriodic = (f) =>
@@ -103,6 +77,28 @@ export function selectFinancialFilings(records, narrativeIds = new Set()) {
   return selected
 }
 
+// Compare like with like: annual with annual, interim with interim.
+const isAnnual = (f) =>
+  f.publisher === 'OpenDART' ? /사업보고서/u.test(f.title) : /^10-K/.test(f.form || '')
+const periodOf = (f) =>
+  f.reportDate || f.title.match(/\((\d{4}\.\d{2})\)/u)?.[1] || f.publishedAt.slice(0, 10)
+export function selectPreviousFiling(current, records) {
+  return (
+    records
+      .filter(
+        (f) =>
+          isPeriodic(f) &&
+          isAnnual(f) === isAnnual(current) &&
+          periodOf(f) < periodOf(current) &&
+          f.publishedAt < current.publishedAt
+      )
+      .sort(
+        (a, b) =>
+          periodOf(b).localeCompare(periodOf(a)) || b.publishedAt.localeCompare(a.publishedAt)
+      )[0] || null
+  )
+}
+
 const localDayStart = (ms, offset) => Math.floor((ms + offset) / DAY) * DAY - offset
 const stamp = (ms) => new Date(ms).toISOString()
 const sortedUnique = (records) => {
@@ -142,7 +138,81 @@ export function createReportEvidenceCollector({
     dartCorpMap
   })
   const documents = createFilingTextProvider({ fetchImpl, dartApiKey, secUserAgent })
+  async function prepare(stock, since, asOf) {
+    let resolvedMap = dartCorpMap
+    if (stock.market === 'KR') {
+      try {
+        const code = await resolveDartCorpCode(stock.symbol)
+        resolvedMap = { ...dartCorpMap, [stock.symbol]: code }
+      } catch {
+        return fail()
+      }
+    }
+    const filings = createOfficialFilingProvider({
+      fetchJson: boundedJson,
+      dartApiKey,
+      dartCorpMap: resolvedMap,
+      secUserAgent
+    })
+    const series = createOfficialSeriesProvider({
+      fetchJson: boundedJson,
+      dartApiKey,
+      dartCorpMap: resolvedMap,
+      secUserAgent,
+      secCikMap
+    })
+    const offset = stock.market === 'KR' ? 9 * 3600000 : 0
+    const asMs = Date.parse(asOf),
+      sinceMs = Date.parse(since)
+    const startDay = localDayStart(sinceMs, offset)
+    const windowCache = new Map()
+    const getWindow = async (start, end) => {
+      const key = start + ':' + end
+      if (!windowCache.has(key)) {
+        const promise = filings.collect(stock, { since: stamp(start), asOf: stamp(end) })
+        windowCache.set(key, promise)
+      }
+      const rows = await windowCache.get(key)
+      if (!Array.isArray(rows)) return fail()
+      return rows.filter(
+        (f) =>
+          f.stockKeys?.includes(stock.key) &&
+          date(f.publishedAt) &&
+          Date.parse(f.publishedAt) >= start &&
+          Date.parse(f.publishedAt) <= end
+      )
+    }
+    return { asMs, sinceMs, offset, startDay, getWindow, series }
+  }
+  async function periodicHistory({ asMs, offset, getWindow }, known, narrativeIds) {
+    let history = [...known],
+      cursor = asMs,
+      failed = false
+    const earliest = localDayStart(asMs - 550 * DAY, offset)
+    for (let i = 0; i < 4; i++) {
+      const start = Math.max(earliest, localDayStart(cursor - 179 * DAY, offset))
+      try {
+        history.push(...(await getWindow(start, cursor)).filter(isPeriodic))
+      } catch {
+        failed = true
+        break
+      }
+      history = sortedUnique(history)
+      if (selectFinancialFilings(history, narrativeIds).length >= 6 || start === earliest) break
+      cursor = start - 1
+    }
+    return { history, failed }
+  }
   return {
+    // Verified growth and margin only, for comparing similar companies.
+    async snapshot(stock, { asOf, locale = 'ko' } = {}) {
+      const ctx = await prepare(stock, stamp(Date.parse(asOf) - 90 * DAY), asOf)
+      const { history } = await periodicHistory(ctx, [], new Set())
+      const selected = selectFinancialFilings(history)
+      if (!selected.length) return null
+      const { facts } = await ctx.series.collect(stock, selected, { asOf, locale })
+      return financialSnapshot(facts)
+    },
     async collect(stock, { since, asOf, locale = 'ko' } = {}) {
       if (
         !date(since) ||
@@ -151,49 +221,11 @@ export function createReportEvidenceCollector({
         !['KR', 'US'].includes(stock?.market)
       )
         return fail()
-      let resolvedMap = dartCorpMap
-      if (stock.market === 'KR') {
-        try {
-          const code = await resolveDartCorpCode(stock.symbol)
-          resolvedMap = { ...dartCorpMap, [stock.symbol]: code }
-        } catch {
-          return fail()
-        }
-      }
-      const filings = createOfficialFilingProvider({
-        fetchJson: boundedJson,
-        dartApiKey,
-        dartCorpMap: resolvedMap,
-        secUserAgent
-      })
-      const series = createOfficialSeriesProvider({
-        fetchJson: boundedJson,
-        dartApiKey,
-        dartCorpMap: resolvedMap,
-        secUserAgent,
-        secCikMap
-      })
-      const offset = stock.market === 'KR' ? 9 * 3600000 : 0
-      const asMs = Date.parse(asOf),
-        sinceMs = Date.parse(since)
-      const startDay = localDayStart(sinceMs, offset)
-      const windowCache = new Map()
-      const getWindow = async (start, end) => {
-        const key = start + ':' + end
-        if (!windowCache.has(key)) {
-          const promise = filings.collect(stock, { since: stamp(start), asOf: stamp(end) })
-          windowCache.set(key, promise)
-        }
-        const rows = await windowCache.get(key)
-        if (!Array.isArray(rows)) return fail()
-        return rows.filter(
-          (f) =>
-            f.stockKeys?.includes(stock.key) &&
-            date(f.publishedAt) &&
-            Date.parse(f.publishedAt) >= start &&
-            Date.parse(f.publishedAt) <= end
-        )
-      }
+      const { asMs, sinceMs, offset, startDay, getWindow, series } = await prepare(
+        stock,
+        since,
+        asOf
+      )
       // Scan backwards in bounded 180-day windows. Stop early only when the
       // latest three filings and the latest periodic filing are all known.
       // If no filing was found, the entire requested interval must be checked
@@ -233,7 +265,8 @@ export function createReportEvidenceCollector({
         }
       const chosen = selectReportFilings(records),
         sources = [],
-        accepted = []
+        accepted = [],
+        fullText = new Map()
       if (chosen.some((f) => Date.parse(f.publishedAt) < sinceMs))
         issues.push('ERR_REPORT_DATE_PRECISION')
       for (const f of chosen) {
@@ -244,6 +277,7 @@ export function createReportEvidenceCollector({
             const doc = await documents.collect(f)
             if (doc.id !== f.id || doc.url !== f.url) return fail()
             document = { ...doc, precision: 'date', text: selectFilingWindow(doc.text) }
+            fullText.set(f.id, doc.text)
           } catch {
             /* one retry */
           }
@@ -261,24 +295,33 @@ export function createReportEvidenceCollector({
         financialSources = []
       // Historical financial-only references are metadata, not extra document
       // bodies. A failure never turns into a claim that no figures exist.
-      let history = [...records.filter(isPeriodic)]
-      cursor = asMs
-      const earliest = localDayStart(asMs - 550 * DAY, offset)
-      for (let i = 0; i < 4; i++) {
-        const start = Math.max(earliest, localDayStart(cursor - 179 * DAY, offset))
-        try {
-          history.push(...(await getWindow(start, cursor)).filter(isPeriodic))
-        } catch {
-          issues.push('ERR_REPORT_FINANCIAL_HISTORY')
-          break
+      const past = await periodicHistory(
+        { asMs, offset, getWindow },
+        records.filter(isPeriodic),
+        new Set(accepted.map((f) => f.id))
+      )
+      const history = past.history
+      if (past.failed) issues.push('ERR_REPORT_FINANCIAL_HISTORY')
+      // What changed in the wording since the previous filing of the same type.
+      // Failure is stated in the report; it does not invalidate the filing.
+      let comparison = null
+      const latest = accepted.find(isPeriodic)
+      const previous = latest && selectPreviousFiling(latest, history)
+      if (previous) {
+        const { id, title, url, publishedAt } = previous
+        comparison = {
+          status: 'unavailable',
+          currentId: latest.id,
+          previous: { id, title, url, publishedAt },
+          changes: []
         }
-        history = sortedUnique(history)
-        if (
-          selectFinancialFilings(history, new Set(accepted.map((f) => f.id))).length >= 6 ||
-          start === earliest
-        )
-          break
-        cursor = start - 1
+        try {
+          const text = fullText.get(id) || (await documents.collect(previous)).text
+          comparison.changes = compareWording(fullText.get(latest.id), text)
+          comparison.status = 'ok'
+        } catch {
+          /* status stays unavailable */
+        }
       }
       const selected = selectFinancialFilings(history, new Set(accepted.map((f) => f.id)))
       try {
@@ -307,6 +350,7 @@ export function createReportEvidenceCollector({
         sources,
         financialSources,
         facts,
+        ...(comparison ? { comparison } : {}),
         coverage: { status: issues.length ? 'partial' : 'ok', issues: unique(issues) }
       }
     }

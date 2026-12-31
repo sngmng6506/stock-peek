@@ -95,17 +95,16 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
     summary: 'Revenue was 120.',
     view: {
       verdict: 'maintain',
-      support: [q],
-      reconsider: [],
-      supportNote: { headline: 'Revenue report', body: 'The filing reports revenue.', evidence: q },
-      reconsiderNote: null,
       memoMarks: [{ text: 'Revenue was 120.', kind: 'supported', evidence: q }],
-      changes: [],
       comment: 'Revenue was 120.',
+      unverified: '',
       revision: ''
     },
-    checkpoints: [],
-    conclusion: 'Review revenue.',
+    insight: {
+      drivers: [{ headline: 'Revenue', body: 'Revenue was 120.', stance: 'supports', evidence: q }],
+      wording: [],
+      breakers: []
+    },
     citations: { title: q, summary: q, comment: q, conclusion: q, revision: null }
   }
   const narrate = createTrialNarrator({
@@ -135,8 +134,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
   assert.equal(facts.length, 2)
   assert.equal(out.attempts[0].usage.costUsd, 0.001)
   assert.match(out.html, /Revenue was 120/)
-  assert.match(out.html, /<h2><small>Supporting evidence<\/small>Revenue report<\/h2>/)
-  assert.match(out.html, /The filing reports revenue/)
+  assert.match(out.html, /Fits my view/)
   assert.match(out.html, /class="mark-supported">Revenue was 120\./)
   assert.match(out.html, /www.sec.gov/)
 })

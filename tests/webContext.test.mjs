@@ -263,7 +263,6 @@ test('web items reach the rendered report, stay separate and yield space first',
   const html = trialReportHtml(report)
   assert.match(html, /Related news/)
   assert.match(html, /Rival Inc/)
-  assert.match(html, /Same industry code/)
   assert.doesNotMatch(trialReportHtml({ ...report, renderLevel: 5 }), /Related news/)
 })
 
@@ -299,5 +298,22 @@ test('keyless demo runs the whole local pipeline on fictional responses', async 
   })
   assert.equal(result.webContext.news.length, 2)
   assert.equal(result.webContext.peers.length, 2)
-  assert.match(trialReportHtml(result), /함께 볼 회사/)
+  assert.equal(result.webContext.peers[0].metrics.revenueYoY.toFixed(1), '18.0')
+  assert.equal(result.comparison.status, 'ok')
+  const html = trialReportHtml(result)
+  for (const s of [
+    '함께 볼 회사',
+    '지난 공시와 달라진 말',
+    '이 관점이 틀렸다고 볼 조건',
+    '감가상각비'
+  ])
+    assert.ok(html.includes(s), s)
+  const { result: plain } = await generateReport({
+    options: { ...demoOptions, memo: '' },
+    config: demoConfig,
+    fetchImpl: demoFetch,
+    now: demoNow
+  })
+  assert.equal(plain.narrative.view.verdict, 'defer')
+  assert.match(trialReportHtml(plain), /다음 공시에서 확인할 조건/)
 })

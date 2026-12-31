@@ -13,7 +13,7 @@ import { buildTrialJobs, trialReportHtml } from '../src/shared/trialLocal.js'
 import { createTrialState } from '../src/shared/trialState.js'
 import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
 import { createReportService, validateReportRequest } from '../server/p4/reportService.js'
-import { createTrialNarrator } from '../server/p4/trialNarrator.js'
+import { createTrialNarrator, MODEL_MAX_TOKENS } from '../server/p4/trialNarrator.js'
 
 const sqlite = await import('node:sqlite').catch(() => null)
 const DatabaseSync = sqlite?.DatabaseSync
@@ -393,30 +393,27 @@ function secFixture({ mode = 'filing' } = {}) {
         summary: 'Revenue was 120.',
         view: {
           verdict: 'maintain',
-          support: [ref],
-          reconsider: [],
-          supportNote: {
-            headline: 'Reported revenue',
-            body: 'The filing reports revenue.',
-            evidence: ref
-          },
-          reconsiderNote: null,
-          memoMarks: [{ text: 'Revenue', kind: 'supported', evidence: ref }],
-          changes: [],
+          memoMarks: [
+            { text: 'Revenue', kind: 'supported', evidence: ref },
+            { text: 'not in the memo', kind: 'supported', evidence: ref }
+          ],
           comment: 'Revenue is reported.',
           unverified: '',
           revision: ''
         },
-        checkpoints: [],
-        conclusion: 'Review the filing.',
-        citations: {
-          title: ref,
-          summary: ref,
-          comment: ref,
-          conclusion: ref,
-          revision: null,
-          unverified: null
-        }
+        insight: {
+          drivers: [
+            {
+              headline: 'Reported revenue',
+              body: 'The filing reports revenue.',
+              stance: 'supports',
+              evidence: ref
+            }
+          ],
+          wording: [{ changeId: 'w99', meaning: 'Unknown change is dropped.' }],
+          breakers: [{ condition: 'Revenue falls', why: 'The view would fail.', evidence: ref }]
+        },
+        citations: { title: ref, summary: ref, comment: ref, revision: null, unverified: null }
       }
       return Response.json({
         usage: { cost: 0.000025 },
@@ -474,7 +471,7 @@ test(
       assert.match(html, /Reported revenue/)
       assert.match(html, /918,273/)
       assert.match(html, /www\.sec\.gov/)
-      assert.match(html, /YoY/)
+      assert.match(html, /\+20\.0%/)
       assert.equal(
         (
           await requestTrial({
@@ -686,7 +683,7 @@ test('model egress enforces configured model, token/price caps and no redirects'
   const url = 'https://openrouter.ai/api/v1/chat/completions'
   const body = {
     model: 'offline/test',
-    max_tokens: 1600,
+    max_tokens: MODEL_MAX_TOKENS,
     stream: false,
     messages: [{ role: 'user', content: 'test' }]
   }
@@ -709,7 +706,7 @@ test('model egress enforces configured model, token/price caps and no redirects'
   await assert.rejects(
     fetch(url, {
       method: 'POST',
-      body: JSON.stringify({ ...body, messages: [{ content: 'x'.repeat(160001) }] })
+      body: JSON.stringify({ ...body, messages: [{ content: 'x'.repeat(260001) }] })
     }),
     /COST_CONFIG/
   )

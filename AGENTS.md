@@ -57,6 +57,8 @@ tests/personalizedPreview.test.mjs  데이터 포함 선택 및 미리보기 테
 server/p4/                P4 공식 공시 메타데이터/서버 측 모델 프로토타입 (Electron에 번들 금지)
 stockpeek-proxy/           Cloudflare Worker 소스 (운영 Worker는 별도 배포; quote/search 보존)
 scripts/check-proxy-sync.mjs  server/p4/와 stockpeek-proxy/lib/ 동일성 검증
+server/p4/filingInsight.js  공시 핵심 구절 선택, 지난 공시와 문장 비교 (AI 호출 없음)
+src/shared/glossary.js      용어 사전(4개 언어)과 리포트에 나온 용어 고르기
 server/p4/webContext.js     뉴스·비슷한 회사 웹 검색(OpenRouter), 출처·상장 여부 검증
 scripts/report-run.mjs      키 두 개로 로컬 리포트 생성 (npm run report)
 scripts/p4-analyze.mjs      수동 개발자 테스트용 CLI (인증된 사용자 API 아님)

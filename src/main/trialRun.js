@@ -2,7 +2,7 @@
 // preview of the memo the user consented to send, never the report payload.
 import { createHash } from 'node:crypto'
 import { errorCodeOf } from '../shared/errors.js'
-import { buildTrialJobs, trialReportHtml } from '../shared/trialLocal.js'
+import { buildTrialJobs, renderLevels, trialReportHtml } from '../shared/trialLocal.js'
 import { countPdfPages } from '../shared/trialPdf.js'
 import { requestTrial } from '../shared/trialClient.js'
 
@@ -38,8 +38,7 @@ export function createTrialRunner({
   async function onePage(report) {
     // Never shrink fonts or discard the verdict/evidence/conclusion. If even
     // optional history and the third checkpoint cannot be removed safely, fail.
-    const levels = report.webContext ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4]
-    for (const level of levels) {
+    for (const level of renderLevels(report)) {
       const candidate = { ...report, renderLevel: level }
       const pdf = await printPdf(trialReportHtml(candidate))
       const count = countPdfPages(pdf)
