@@ -4,7 +4,6 @@ export default {
   'ai.previewOnly':
     'AI reports are not available yet. For now you can only preview, on this PC, the data that would be sent.',
   'ai.stocks': 'Stocks to analyze',
-  'ai.stockLimit': 'Select up to five stocks.',
   'ai.noStocks': 'No watchlist stocks.',
   'ai.thesis': 'My investment thesis (optional)',
   'ai.thesisPlaceholder': 'Write the business, earnings or industry factors that matter to you.',
@@ -211,7 +210,6 @@ export default {
   'ai.privacyBeta':
     'Only checked information is included. The same content as the preview is sent to the analysis server only when you press Generate report. Activity edits do not represent actual trades.',
   'ai.generate': 'Generate report with this data',
-  'ai.unsupportedMarket': 'Market not supported for reports',
   'ai.reports': 'Recent reports',
   'ai.openReport': 'View',
   'ai.savePdf': 'Save PDF',
@@ -256,5 +254,87 @@ export default {
   'error.ERR_ANALYSIS_BUSY': 'A report is already being generated',
   'error.ERR_REPORT_NOT_FOUND': 'Report not found',
   'error.ERR_REPORT_ARCHIVE': 'Could not read saved reports',
-  'error.ERR_REPORT_PDF': 'Could not create the PDF'
+  'error.ERR_REPORT_PDF': 'Could not create the PDF',
+  'trial.description':
+    'Compare your selected perspective with DART and SEC filings and create a PDF per stock. AI-generated information is not investment advice.',
+  'trial.sample': 'View sample report',
+  'trial.activation': 'Activate beta access',
+  'trial.activationHint':
+    'Enter an invitation issued by the operator. The device credential is stored in the operating system’s secure storage.',
+  'trial.storageError':
+    'Secure storage is unavailable on this device, so activation is unavailable.',
+  'trial.invite': 'Invitation code',
+  'trial.activate': 'Activate this device',
+  'trial.activated': 'This device is activated.',
+  'trial.noMemo': 'No saved perspective memo',
+  'trial.privacy':
+    'The selected stock, one memo version, language, and previous check time are sent to the analysis server. The AI provider processes the memo and public filings. Quantity, average cost, older memos, and activity stay on this device.',
+  'trial.consent': 'I agree to send the information above for external analysis and AI processing.',
+  'trial.generate': 'Check {n} stocks',
+  'trial.progress': 'Check progress and results',
+  'trial.state.waiting': 'Waiting',
+  'trial.state.checking': 'Checking filings and perspective',
+  'trial.state.rendering': 'Checking the one-page PDF layout',
+  'trial.state.generated': 'Report saved',
+  'trial.state.partial': 'Report saved with incomplete coverage',
+  'trial.state.no_new': 'No new filings; no report created',
+  'trial.state.failed': 'Check failed',
+  'trial.deleteConfirm': 'Delete this report from this device?',
+  'trial.applyRevision': 'Apply suggested revision to my memo',
+  'trial.applyConfirm':
+    'Save the suggestion as a new perspective version? Existing versions will be kept.',
+  'trial.revisionSaved': 'The suggestion was saved as a new memo version.',
+  'trial.abandon': 'Reset previous request state',
+  'trial.abandonConfirm':
+    'The previous request may have completed. Starting again after a reset can duplicate external processing costs. Reset it?',
+  'trial.pendingCleared': 'Previous request state reset.',
+  'trial.resetCheckpoint': 'Reset check date',
+  'trial.resetConfirm':
+    'Reset this stock’s check date? The next check will start from the last 90 days; existing reports stay.',
+  'trial.checkpointReset': 'The next check will start from the last 90 days.',
+  'trial.newResults': 'New AI reports are available',
+  'view.used': 'Editing a version already checked saves a new version.',
+  'view.reportReason': '{v} report revision',
+  'ai.stockLimit': 'Select up to four supported Korean or US stocks.',
+  'ai.unsupportedMarket': 'This market or stock is not supported',
+  'error.ERR_TRIAL_ACTIVATION': 'Activate this device with an invitation first.',
+  'error.ERR_TRIAL_INVITE': 'The invitation is invalid or expired.',
+  'error.ERR_TRIAL_AUTH':
+    'Access is unauthorized or expired. Ask the operator for a new invitation.',
+  'error.ERR_TRIAL_UNAVAILABLE':
+    'The analysis service is unavailable. Check operator configuration.',
+  'error.ERR_TRIAL_LIMIT': 'The current usage limit has been reached.',
+  'error.ERR_TRIAL_NETWORK': 'Could not connect. Retry the same request.',
+  'error.ERR_TRIAL_TIMEOUT': 'The request timed out. Retry the same request.',
+  'error.ERR_TRIAL_RESPONSE': 'The response could not be verified; no report was saved.',
+  'error.ERR_TRIAL_COVERAGE':
+    'Filings could not be retrieved or verified. This does not mean there are no new filings.',
+  'error.ERR_TRIAL_GENERATION': 'A reliable report could not be generated.',
+  'error.ERR_TRIAL_PERIOD':
+    'The check date is outside the supported range. Reset it and select again.',
+  'error.ERR_TRIAL_ADVICE': 'Memos requesting trade recommendations cannot be checked.',
+  'error.ERR_TRIAL_PENDING': 'The previous request is being resolved. Retry the same request.',
+  'error.ERR_TRIAL_PENDING_OTHER':
+    'A previous request is pending. Retry the same version or verify and reset its state.',
+  'error.ERR_TRIAL_PENDING_EXPIRED':
+    'The safe retry period has expired. Check for duplicate processing before resetting.',
+  'error.ERR_TRIAL_BUSY': 'Another check is in progress.',
+  'error.ERR_TRIAL_PAGE_LIMIT':
+    'The report could not fit on one page. It was not saved because key content was preserved.',
+  'error.ERR_TRIAL_PDF': 'The PDF page count could not be verified.',
+  'error.ERR_TRIAL_MEMO_CHANGED': 'The selected memo changed. Review it and consent again.',
+  'error.ERR_TRIAL_SELECTION': 'Check the stock selection or memo version.',
+  'error.ERR_TRIAL_CONSENT': 'Consent is required before checking.',
+  'error.ERR_TRIAL_STATE': 'Local check state could not be read or saved.',
+  'error.ERR_TRIAL_SAMPLE': 'The sample PDF could not be opened.',
+  'error.ERR_TRIAL_STORAGE': 'Secure storage is unavailable.',
+  'error.ERR_TRIAL_FAILED': 'The report could not be created.',
+  'error.ERR_TRIAL_REQUEST': 'The request could not be validated.',
+  'error.ERR_TRIAL_VERSION': 'The memo version could not be verified.',
+  'trial.revisionUnchanged':
+    'The suggestion already matches the latest memo; no version was added.',
+  'trial.resetSession': 'Clear this device’s access',
+  'trial.resetSessionConfirm':
+    'Clear access on this device? You may need a new invitation to use it again.',
+  'trial.sessionReset': 'Device access cleared.'
 }

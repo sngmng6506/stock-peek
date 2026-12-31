@@ -69,6 +69,16 @@ export function applyDraft(stored, draft, { now, newId }) {
     if (i < stored.length - 1) return next.push({ ...version, date })
     const text = cleanText(input.text, VIEW_TEXT_MAX)
     const reason = cleanText(input.reason, VIEW_REASON_MAX)
+    // A version already used for a report is an immutable snapshot. Editing
+    // it creates a new version; clearing it must not erase the old report's
+    // basis. The user can still adjust the displayed date.
+    if (version.used) {
+      next.push({ ...version, date })
+      if (text && (text !== version.text || reason !== version.reason)) {
+        next.push({ id: newId(), text, reason, date: null, editedAt: at })
+      }
+      return
+    }
     if (!text) return
     const changed = text !== version.text || reason !== version.reason
     next.push({ ...version, text, reason, date, editedAt: changed ? at : version.editedAt })
@@ -116,6 +126,7 @@ export function normalizeVersions(raw, now) {
       text: v.text.trim(),
       reason: (v.reason || '').trim(),
       date: v.date && v.date <= today ? v.date : null,
+      ...(v.used === true ? { used: true } : {}),
       // A PC with a wrong clock must not put a version in the future.
       editedAt: new Date(Math.min(time, Date.parse(now))).toISOString()
     }
@@ -127,7 +138,9 @@ export function mergeVersions(mine, theirs) {
   const byId = new Map(mine.map((v) => [v.id, v]))
   for (const v of theirs) {
     const own = byId.get(v.id)
-    if (!own || v.editedAt > own.editedAt) byId.set(v.id, v)
+    if (!own || v.editedAt > own.editedAt)
+      byId.set(v.id, own?.used || v.used ? { ...v, used: true } : v)
+    else if (v.used && !own.used) byId.set(v.id, { ...own, used: true })
   }
   const merged = [...byId.values()].sort(
     (a, b) => versionDay(a).localeCompare(versionDay(b)) || a.editedAt.localeCompare(b.editedAt)
@@ -169,6 +182,16 @@ export function createViewRepository({ read, write, newId, now = () => new Date(
     save(notes)
   }
 
+  function markUsed(market, symbol, id) {
+    if (!id) return
+    const notes = all()
+    const key = keyOf(market, symbol)
+    const versions = notes[key] || []
+    if (!versions.some((v) => v.id === id)) fail('ERR_TRIAL_VERSION')
+    if (versions.find((v) => v.id === id).used) return
+    save({ ...notes, [key]: versions.map((v) => (v.id === id ? { ...v, used: true } : v)) })
+  }
+
   // Works out the merged result without writing, so a bad file changes nothing.
   function prepareMerge(incoming) {
     const notes = { ...all() }
@@ -178,5 +201,5 @@ export function createViewRepository({ read, write, newId, now = () => new Date(
     return () => save(notes)
   }
 
-  return { all, get, saveDraft, remove, prepareMerge }
+  return { all, get, saveDraft, remove, markUsed, prepareMerge }
 }

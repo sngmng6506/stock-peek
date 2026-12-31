@@ -1142,3 +1142,15 @@ body,
 .ai-report-stocks { display: block; font-size: 11px; opacity: .72; overflow-wrap: anywhere; margin: 2px 0 6px; }
 .ai-report-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .ai-report-actions .ai-secondary { padding: 4px 8px; font-size: 11px; }
+.ai-stock-block { border-bottom: 1px solid rgba(255,255,255,.08); padding: 4px 0 7px; }
+.ai-stock-block:last-child { border-bottom: 0; }
+.ai-indent { margin-inline-start: 26px; }
+.ai-memo { font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; margin: 5px 0; }
+.ai-memo small { opacity: .65; }
+.ai-consent { align-items: flex-start; line-height: 1.45; margin: 8px 0; }
+.ai-consent input { margin-top: 3px; }
+.ai-link { background: transparent; border: 0; color: inherit; text-decoration: underline; font: inherit; font-size: 11px; cursor: pointer; }
+.ai-progress-list { padding-inline-start: 18px; margin: 5px 0; }
+.ai-sample-actions { margin: 4px 0 8px; }
+.ai-trigger { position: relative; }
+.ai-unread { position: absolute; inset-block-start: 3px; inset-inline-end: 3px; width: 7px; height: 7px; background: #83a9f2; border-radius: 50%; }

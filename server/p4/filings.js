@@ -8,7 +8,8 @@ const iso = (value) => {
   const n = Date.parse(value)
   return Number.isFinite(n) ? new Date(n).toISOString() : null
 }
-const ymd = (time) => new Date(time).toISOString().slice(0, 10).replaceAll('-', '')
+const ymdKst = (time) =>
+  new Date(Date.parse(time) + 9 * 3600000).toISOString().slice(0, 10).replaceAll('-', '')
 function error(code) {
   throw new Error(code)
 }
@@ -20,7 +21,22 @@ function safeAccession(value) {
   return typeof value === 'string' && /^\d{10}-\d{2}-\d{6}$/.test(value)
 }
 function safeDoc(value) {
-  return typeof value === 'string' && /^[A-Za-z0-9._-]+\.(htm|html|txt)$/i.test(value)
+  // SEC primaryDocument can be an XML document or an XSL subpath (for
+  // example xslF345X05/form4.xml). Keep its metadata in the filing list
+  // even when the text adapter cannot read it. Reject, rather than silently
+  // skip, ambiguous paths so an unsupported filing cannot mean "no news".
+  if (typeof value !== 'string' || value.length > 200) return false
+  const parts = value.split('/')
+  return (
+    parts.length <= 3 &&
+    parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(part) && !part.includes('..')) &&
+    /\.(?:htm|html|txt|xml)$/i.test(parts.at(-1))
+  )
+}
+function safeForm(value) {
+  // Forms include S-1, DEF 14A, SC 13D/A, and other letter-prefixed codes.
+  // The form is displayed/compared only; it never becomes a URL path.
+  return typeof value === 'string' && /^[A-Z0-9](?:[A-Z0-9 /-]{0,38}[A-Z0-9])?$/.test(value)
 }
 function cikNumber(raw) {
   const n = Number(raw)
@@ -50,23 +66,38 @@ export function parseSecSubmissions(payload, stock, asOf, since) {
   const out = []
   const cutoff = Date.parse(since),
     latest = Date.parse(asOf)
-  for (let i = 0; i < Math.min(r.form.length, 400); i++) {
+  if (r.form.length > 5000 || lists.some((name) => r[name].length !== r.form.length))
+    error('ERR_SEC_RESPONSE')
+  // The recent array can be incomplete for older periods. Never interpret
+  // an unqueried archive as an empty filing history.
+  if (Array.isArray(payload.filings.files)) {
+    const start = new Date(cutoff).toISOString().slice(0, 10)
+    const end = new Date(latest).toISOString().slice(0, 10)
+    if (
+      payload.filings.files.some(
+        (f) =>
+          typeof f.filingFrom === 'string' &&
+          typeof f.filingTo === 'string' &&
+          f.filingFrom <= end &&
+          f.filingTo >= start
+      )
+    )
+      error('ERR_SEC_HISTORY_INCOMPLETE')
+  }
+  for (let i = 0; i < r.form.length; i++) {
     const accession = r.accessionNumber[i],
       doc = r.primaryDocument[i],
       form = r.form[i]
     const filingDate = r.filingDate[i]
-    if (
-      !safeAccession(accession) ||
-      !safeDoc(doc) ||
-      typeof filingDate !== 'string' ||
-      !/^\d{4}-\d{2}-\d{2}$/.test(filingDate) ||
-      !/^\d{1,4}[A-Z/-]{0,10}$/.test(form)
-    )
-      continue
     // SEC acceptanceDateTime is a filing time when available; otherwise date-only precision.
     // The response's acceptanceDateTime has no explicit timezone; do not invent UTC.
+    if (typeof filingDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(filingDate))
+      error('ERR_SEC_RESPONSE')
     const time = iso(filingDate + 'T00:00:00Z')
-    if (!time || Date.parse(time) > latest || Date.parse(time) < cutoff) continue
+    if (!time || time.slice(0, 10) !== filingDate) error('ERR_SEC_RESPONSE')
+    if (Date.parse(time) > latest || Date.parse(time) < cutoff) continue
+    // Invalid in-window metadata cannot be interpreted as no filings.
+    if (!safeAccession(accession) || !safeDoc(doc) || !safeForm(form)) error('ERR_SEC_RESPONSE')
     const url =
       'https://www.sec.gov/Archives/edgar/data/' +
       cik +
@@ -85,6 +116,11 @@ export function parseSecSubmissions(payload, stock, asOf, since) {
       stockKeys: [stock.market + ':' + stock.symbol],
       evidenceLevel: 'filing-metadata',
       accession,
+      reportDate:
+        typeof r.reportDate?.[i] === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.reportDate[i])
+          ? r.reportDate[i]
+          : null,
+      company: typeof payload.name === 'string' && payload.name.length <= 100 ? payload.name : null,
       form
     })
   }
@@ -124,7 +160,9 @@ export function parseDartList(payload, stock, asOf, since) {
       url: 'https://dart.fss.or.kr/dsaf001/main.do?rcpNo=' + id,
       stockKeys: [stock.market + ':' + stock.symbol],
       evidenceLevel: 'filing-metadata',
-      accession: id
+      accession: id,
+      company:
+        typeof item.corp_name === 'string' && item.corp_name.length <= 100 ? item.corp_name : null
     })
   }
   return out
@@ -144,7 +182,51 @@ export function createOfficialFilingProvider({
     const mapping = await fetchJson(SEC_TICKERS, { headers })
     const cik = findSecCik(mapping, stock.symbol)
     const submissions = await fetchJson(SEC_BASE + '/CIK' + cik + '.json', { headers })
-    return parseSecSubmissions(submissions, stock, context.asOf, context.since)
+    if (Number(submissions?.cik) !== Number(cik)) error('ERR_SEC_RESPONSE')
+    // SEC lists older filing shards separately. Fetch only bounded, explicitly
+    // named official shards that overlap the requested date range.
+    const files = submissions?.filings?.files || []
+    if (!Array.isArray(files)) error('ERR_SEC_RESPONSE')
+    const start = new Date(Date.parse(context.since)).toISOString().slice(0, 10)
+    const end = new Date(Date.parse(context.asOf)).toISOString().slice(0, 10)
+    const relevant = files.filter((f) => {
+      if (
+        !f ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(f.filingFrom || '') ||
+        !/^\d{4}-\d{2}-\d{2}$/.test(f.filingTo || '')
+      )
+        error('ERR_SEC_RESPONSE')
+      return f.filingFrom <= end && f.filingTo >= start
+    })
+    if (relevant.length > 4) error('ERR_SEC_HISTORY_INCOMPLETE')
+    const base = { ...submissions, filings: { ...submissions.filings, files: [] } }
+    const result = parseSecSubmissions(base, stock, context.asOf, context.since)
+    for (const file of relevant) {
+      if (
+        typeof file.name !== 'string' ||
+        !new RegExp('^CIK' + cik + '-submissions-\\d{3}\\.json$').test(file.name)
+      )
+        error('ERR_SEC_RESPONSE')
+      const shard = await fetchJson(SEC_BASE + '/' + file.name, { headers })
+      result.push(
+        ...parseSecSubmissions(
+          {
+            cik,
+            name: submissions.name,
+            filings: { recent: shard, files: [] }
+          },
+          stock,
+          context.asOf,
+          context.since
+        )
+      )
+    }
+    const ids = new Map()
+    for (const row of result) {
+      if (ids.has(row.id) && ids.get(row.id).url !== row.url) error('ERR_SEC_RESPONSE')
+      ids.set(row.id, row)
+    }
+    return [...ids.values()]
   }
   async function kr(stock, context) {
     if (!dartApiKey) error('ERR_DART_KEY')
@@ -153,14 +235,45 @@ export function createOfficialFilingProvider({
     const u = new URL(DART_BASE)
     u.searchParams.set('crtfc_key', dartApiKey)
     u.searchParams.set('corp_code', corp)
-    u.searchParams.set('bgn_de', ymd(context.since))
-    u.searchParams.set('end_de', ymd(context.asOf))
+    u.searchParams.set('bgn_de', ymdKst(context.since))
+    u.searchParams.set('end_de', ymdKst(context.asOf))
     u.searchParams.set('page_count', '100')
     u.searchParams.set('page_no', '1')
     const response = await fetchJson(u.toString())
-    // Don't falsely report complete coverage when API pagination has more pages.
-    if (response?.status === '000' && Number(response.total_page) > 1) error('ERR_DART_PAGINATION')
-    return parseDartList(response, stock, context.asOf, context.since)
+    if (
+      Array.isArray(response?.list) &&
+      response.list.some((row) => row.corp_code && row.corp_code !== corp)
+    )
+      error('ERR_DART_RESPONSE')
+    if (response?.status !== '000')
+      return parseDartList(response, stock, context.asOf, context.since)
+    const pages = response.total_page == null ? 1 : Number(response.total_page)
+    if (!Number.isInteger(pages) || pages < 1 || pages > 20) error('ERR_DART_PAGINATION')
+    if (pages === 1) return parseDartList(response, stock, context.asOf, context.since)
+    // OpenDART may return many filings for a large issuer. Fetch every page;
+    // reject inconsistent or incomplete results rather than claiming no filings.
+    if (!Array.isArray(response.list) || !response.list.length) error('ERR_DART_PAGINATION')
+    const rows = [...response.list]
+    for (let page = 2; page <= pages; page++) {
+      u.searchParams.set('page_no', String(page))
+      const next = await fetchJson(u.toString())
+      if (
+        next?.status !== '000' ||
+        Number(next.total_page) !== pages ||
+        !Array.isArray(next.list) ||
+        !next.list.length
+      )
+        error('ERR_DART_PAGINATION')
+      if (next.list.some((row) => row.corp_code && row.corp_code !== corp))
+        error('ERR_DART_PAGINATION')
+      rows.push(...next.list)
+    }
+    const ids = rows.map((row) => row?.rcept_no)
+    if (ids.some((id) => typeof id !== 'string') || new Set(ids).size !== ids.length)
+      error('ERR_DART_PAGINATION')
+    if (response.total_count != null && Number(response.total_count) !== rows.length)
+      error('ERR_DART_PAGINATION')
+    return parseDartList({ ...response, list: rows }, stock, context.asOf, context.since)
   }
   return {
     async collect(stock, context) {

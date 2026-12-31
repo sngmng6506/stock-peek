@@ -42,10 +42,20 @@ const api = {
   removeStock: (market, symbol) => ipcRenderer.invoke('watchlist:remove', { market, symbol }),
   reorderStocks: (items) => ipcRenderer.invoke('watchlist:reorder', items),
   getAiContext: () => ipcRenderer.invoke('ai:get-context'),
-  getInvestmentThesis: () => ipcRenderer.invoke('ai:get-thesis'),
-  saveInvestmentThesis: (input) => ipcRenderer.invoke('ai:save-thesis', input),
-  buildAiPreview: (options) => ipcRenderer.invoke('ai:preview', options),
-  createAiReport: (options) => ipcRenderer.invoke('ai:create-report', options),
+  getAiProgress: () => ipcRenderer.invoke('ai:get-progress'),
+  activateAiReports: (invite) => ipcRenderer.invoke('ai:activate', invite),
+  resetAiSession: () => ipcRenderer.invoke('ai:reset-session'),
+  runAiReports: (options) => ipcRenderer.invoke('ai:run', options),
+  acknowledgeAiReports: () => ipcRenderer.invoke('ai:ack-results'),
+  abandonAiPending: (key) => ipcRenderer.invoke('ai:abandon-pending', key),
+  resetAiCheckpoint: (key) => ipcRenderer.invoke('ai:reset-checkpoint', key),
+  openAiSample: () => ipcRenderer.invoke('ai:open-sample'),
+  applyAiRevision: (id) => ipcRenderer.invoke('ai:apply-revision', id),
+  onAiProgress: (cb) => {
+    const handler = (_e, data) => cb(data)
+    ipcRenderer.on('ai:trial-progress', handler)
+    return () => ipcRenderer.off('ai:trial-progress', handler)
+  },
   listAiReports: () => ipcRenderer.invoke('ai:list-reports'),
   openAiReport: (id) => ipcRenderer.invoke('ai:open-report', id),
   saveAiReportPdf: (id) => ipcRenderer.invoke('ai:save-pdf', id),
