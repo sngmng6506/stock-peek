@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url'
 import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
 import { createReportService } from '../server/p4/reportService.js'
 import { createTrialNarrator } from '../server/p4/trialNarrator.js'
+import { streamCompletion } from '../server/p4/modelStream.js'
 import { createDartCorpCodeResolver } from '../server/p4/filingText.js'
 import {
   createOfficialCompanyLookup,
@@ -77,7 +78,8 @@ function name(options) {
     return 'AI'
   }
 }
-export function createFetchers(fetchImpl, onModelError = () => {}) {
+const PHASES = { waiting: '시작을 기다리는 중', thinking: '생각하는 중', writing: '쓰는 중' }
+export function createFetchers(fetchImpl, onModelError = () => {}, onProgress = () => {}) {
   const official = async (url, options = {}) => {
     const u = new URL(url)
     if (u.protocol !== 'https:' || !OFFICIAL.includes(u.hostname)) throw new Error('ERR_FETCH_HOST')
@@ -102,11 +104,26 @@ export function createFetchers(fetchImpl, onModelError = () => {}) {
       )
     let res
     try {
-      res = await fetchImpl(url, { ...options, redirect: 'error' })
+      if (options?.method === 'POST') {
+        let shown = 0
+        res = await streamCompletion(fetchImpl, url, options, {
+          onProgress: (p) => {
+            if (p.seconds < shown + 15) return
+            shown = p.seconds
+            onProgress(
+              `  ${name(options)}: ${p.seconds}초째 ${PHASES[p.phase]}` +
+                (p.chars ? ` (${p.chars.toLocaleString('en-US')}자)` : '')
+            )
+          }
+        })
+      } else res = await fetchImpl(url, { ...options, redirect: 'error' })
     } catch (error) {
       report(
         error?.name === 'TimeoutError'
-          ? 'OpenRouter 응답이 제한 시간을 넘었습니다.'
+          ? 'OpenRouter 응답이 제한 시간을 넘었습니다' +
+              (error.detail
+                ? ` (${PHASES[error.detail.phase]}, 생각 ${error.detail.thinking}자, 답변 ${error.detail.chars}자).`
+                : '.')
           : 'OpenRouter 연결이 끊겼습니다: ' + (error?.cause?.code || error?.message || error)
       )
       throw error
@@ -207,8 +224,15 @@ export async function checkKeys({ config, fetchImpl }) {
   ])
 }
 
-export async function generateReport({ options, config, fetchImpl, onModelError, now }) {
-  const { official, fetchJson, model } = createFetchers(fetchImpl, onModelError)
+export async function generateReport({
+  options,
+  config,
+  fetchImpl,
+  onModelError,
+  onProgress,
+  now
+}) {
+  const { official, fetchJson, model } = createFetchers(fetchImpl, onModelError, onProgress)
   const ledger = createMemoryLedger(config.maxCallMicroUsd, 2 + (options.web ? WEB_CALLS : 0))
   const collector = createReportEvidenceCollector({
     fetchJson,
@@ -343,13 +367,14 @@ async function main() {
   out(
     options.demo
       ? '가상 데이터로 견본을 만듭니다. 실제 기업·기사·AI 호출이 아닙니다.'
-      : `${options.stock.key} 리포트를 만드는 중입니다. 1~3분 걸릴 수 있습니다.`
+      : `${options.stock.key} 리포트를 만드는 중입니다. 몇 분 걸릴 수 있습니다.`
   )
   const { result, costUsd } = await generateReport({
     options,
     config,
     fetchImpl: options.demo ? demoFetch : fetch,
     ...(options.demo ? { now: demoNow } : {}),
+    onProgress: (message) => process.stderr.write(message + '\n'),
     onModelError: (message) => process.stderr.write(message + '\n')
   })
   if (result.status === 'no_new_filings') return out('최근 90일 동안 새 공시가 없습니다.')
