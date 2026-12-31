@@ -707,12 +707,12 @@ export function renderTrialReport({
     '.mark-supported{border-bottom:2px solid #1f4fd1}.mark-uncertain{border-bottom:2px dotted #1f4fd1}.legend span{margin-inline-start:8px}' +
     '.op{display:table;width:100%;margin-top:10px}.verdict,.why{display:table-cell;vertical-align:top}.verdict{width:29%;font-size:16pt;line-height:1.3;color:#1f4fd1;font-weight:900}' +
     '.fix{font:700 11.5pt/1.6 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;color:#1f4fd1;margin-top:6px}.fix small{display:block;font:400 8pt/1.5 sans-serif}' +
-    'h2{font-size:11pt;line-height:1.5;margin:17px 0 3px;color:#15171c}h2 small{display:block}p{margin:3px 0}' +
+    'h2{font-size:12.5pt;font-weight:700;line-height:1.4;margin:18px 0 4px;color:#15171c}h2 small{display:block;font-size:8pt;font-weight:400;line-height:1.35;margin-bottom:2px}p{margin:3px 0}' +
     '.history{border-top:1px solid #cfd3d9;margin-top:14px;padding-top:6px}.history-row,.checkpoint{display:table;width:100%;padding-top:5px}' +
     '.history-row small,.checkpoint small,.history-row div,.checkpoint div{display:table-cell;vertical-align:top}.history-row small,.checkpoint small{width:29%;color:#5a606b}' +
-    'h3{font-size:10pt;margin:17px 0 4px;padding-top:7px;border-top:1px solid #15171c}' +
+    '.ruled{margin:18px 0 4px;padding-top:8px;border-top:1px solid #15171c}' +
     '.total{border-top:2px solid #15171c;font-size:15pt;line-height:1.5;font-weight:700;margin-top:18px;padding-top:8px}.total small{display:block}' +
-    '.side-block,.chart-block{margin:0 0 13px;break-inside:avoid}.side h4{font-size:9pt;margin:0;line-height:1.5}.side h4 span{font-weight:400;font-size:8pt;color:#5a606b}' +
+    '.side-block,.chart-block{margin:0 0 13px;break-inside:avoid}.side h4{font-size:10pt;margin:0;line-height:1.5}.side h4 span{font-weight:400;font-size:8pt;color:#5a606b}' +
     '.chart-block svg{display:block;width:100%;height:auto}table{width:100%;border-collapse:collapse;font-size:9pt;line-height:1.5}' +
     'td,th{border-top:1px solid #cfd3d9;padding:3px 0;text-align:end}td:first-child,th:first-child{text-align:start}th{font-size:8pt;color:#5a606b;font-weight:400}' +
     '.personal td{font-size:9pt}.down{color:#b3261e}.glossary,.sources{font-size:8pt;line-height:1.6;color:#5a606b}.glossary b{display:inline-block;min-width:15mm}' +
@@ -784,7 +784,7 @@ export function renderTrialReport({
         cite(n.citations.unverified) +
         '</p>'
       : '') +
-    (checkpoints ? '<h3>' + esc(l[5]) + '</h3>' + checkpoints : '') +
+    (checkpoints ? '<h2 class="ruled">' + esc(l[5]) + '</h2>' + checkpoints : '') +
     '</main><aside class="side">' +
     localDetails(localContext, e) +
     (f || '<small>' + esc(e.missing) + '</small>') +
