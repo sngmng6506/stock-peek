@@ -138,3 +138,68 @@ test('separates unknowns from evidence and links them to a source', () => {
     /QUOTE/
   )
 })
+
+test('only explicitly comparable quarters get growth rates', async () => {
+  const { comparableChanges } = await import('../server/p4/reportTrial.js')
+  const rows = [
+    {
+      value: 100,
+      unit: 'KRW',
+      sourceId: 'a',
+      basis: 'quarter',
+      start: '2025-07-01',
+      end: '2025-09-30'
+    },
+    {
+      value: 110,
+      unit: 'KRW',
+      sourceId: 'b',
+      basis: 'quarter',
+      start: '2026-04-01',
+      end: '2026-06-30'
+    },
+    {
+      value: 121,
+      unit: 'KRW',
+      sourceId: 'c',
+      basis: 'quarter',
+      start: '2026-07-01',
+      end: '2026-09-30'
+    }
+  ]
+  const changes = comparableChanges(rows)
+  assert.equal(changes.yoy.value, 21)
+  assert.equal(changes.qoq.value, 10)
+  assert.equal(comparableChanges([{ ...rows[0], basis: 'annual' }, rows[2]]).yoy, null)
+  assert.equal(comparableChanges([{ ...rows[0], value: 0 }, rows[2]]).yoy, null)
+  assert.equal(comparableChanges([{ ...rows[1], end: '2026-06-31' }, rows[2]]).qoq, null)
+})
+
+test('local details and unambiguous memo markings stay in the local report', () => {
+  const html = renderTrialReport({
+    company: 'Example',
+    asOf: '2026-12-31',
+    ...context,
+    narrative: draft,
+    localContext: {
+      quantity: 'PRIVATE 42',
+      avgPrice: 'PRIVATE 987',
+      memoMarks: [{ text: 'Revenue', kind: 'supported' }],
+      history: [
+        { version: 'v1', date: '2026-01-01', text: 'Private previous memo', reason: 'Local only' }
+      ]
+    }
+  })
+  assert.match(html, /mark-supported">Revenue/)
+  assert.match(html, /PRIVATE 42/)
+  assert.match(html, /Private previous memo/)
+  const ambiguous = renderTrialReport({
+    company: 'Example',
+    asOf: '2026-12-31',
+    ...context,
+    memo: 'Revenue Revenue',
+    narrative: draft,
+    localContext: { memoMarks: [{ text: 'Revenue', kind: 'supported' }] }
+  })
+  assert.doesNotMatch(ambiguous, /class="mark-supported">/)
+})

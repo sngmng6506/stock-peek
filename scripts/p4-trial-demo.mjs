@@ -20,7 +20,9 @@ if (!out) {
   const observed = q('매출은 늘었지만 영업이익은 줄었다.')
   const explanation = q('회사는 비용 증가를 이익 감소의 배경으로 설명했다.')
   const unknown = q('광고 부문만의 영업이익은 이 자료에 없다.')
-  const periods = ['25Q3', '25Q4', '26Q1', '26Q2', '26Q3']
+  const periods = ['3Q25', '4Q25', '1Q26', '2Q26', '3Q26']
+  const starts = ['2025-07-01', '2025-10-01', '2026-01-01', '2026-04-01', '2026-07-01']
+  const ends = ['2025-09-30', '2025-12-31', '2026-03-31', '2026-06-30', '2026-09-30']
   const facts = [
     ...[31000, 32500, 33800, 35200, 36500].map((v, i) => ({
       id: 'r' + i,
@@ -28,7 +30,10 @@ if (!out) {
       period: periods[i],
       value: v * 100000000,
       unit: 'KRW',
-      sourceId: 'demo'
+      sourceId: 'demo',
+      basis: 'quarter',
+      start: starts[i],
+      end: ends[i]
     })),
     ...[5200, 5500, 5100, 4700, 4200].map((v, i) => ({
       id: 'p' + i,
@@ -36,7 +41,10 @@ if (!out) {
       period: periods[i],
       value: v * 100000000,
       unit: 'KRW',
-      sourceId: 'demo'
+      sourceId: 'demo',
+      basis: 'quarter',
+      start: starts[i],
+      end: ends[i]
     }))
   ]
   const narrative = {
@@ -73,6 +81,23 @@ if (!out) {
     asOf: '2026-12-31',
     locale: 'ko',
     memo: '매출과 광고 사업의 이익이 함께 늘 것이다.',
+    localContext: {
+      quantity: '10주',
+      avgPrice: '162,000원',
+      observedSince: '2026. 10. 3',
+      memoMarks: [
+        { text: '매출', kind: 'supported' },
+        { text: '광고 사업의 이익', kind: 'uncertain' }
+      ],
+      history: [
+        {
+          version: 'v1',
+          date: '2026. 8. 8',
+          text: '매출이 늘면 이익도 증가할 것이다.',
+          reason: '실적 발표 후 관점 수정'
+        }
+      ]
+    },
     sources,
     facts,
     narrative

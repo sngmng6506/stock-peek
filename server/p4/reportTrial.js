@@ -77,7 +77,10 @@ function contextOf({ sources = [], facts = [], memo = '' } = {}) {
       period: text(f.period, 30),
       value: f.value,
       unit: text(f.unit, 30),
-      sourceId: f.sourceId
+      sourceId: f.sourceId,
+      basis: f.basis,
+      start: f.start,
+      end: f.end
     }
   })
   return { byId, facts: normalizedFacts, memo: text(memo, 150, true) }
@@ -232,110 +235,392 @@ const labels = {
   ]
 }
 
-const extra = {
+const editorial = {
   ko: {
+    report: '몰래주식 AI 리포트',
+    perspective: '나의 투자 관점',
+    supported: '근거와 부합',
+    uncertain: '추가 확인',
     reason: '판단 이유',
     revision: '수정안',
     unknown: '이 자료로 확인되지 않은 점',
-    selected: '선택한 관점',
-    evidence: '공시 원문',
-    question: '확인할 질문',
-    meaning: '관점에 주는 의미',
-    noEvidence: '확인된 근거가 부족합니다.',
+    excerpt: '공시 원문',
+    history: '이전 관점',
+    quantity: '보유 수량',
+    average: '평단가',
+    since: '관찰 시작',
+    terms: '용어',
+    sources: '자료',
     latest: '최근',
-    source: '원문 보기'
+    missing: '확인된 실적 데이터 없음',
+    yoy: '1년 전 같은 분기와 비교',
+    qoq: '바로 앞 분기와 비교',
+    pp: '두 비율의 차이',
+    margin: '영업이익 ÷ 매출',
+    calculated: '증감률은 같은 기준의 분기 수치로 계산'
   },
   en: {
+    report: 'Stock Peek AI report',
+    perspective: 'My perspective',
+    supported: 'Consistent with evidence',
+    uncertain: 'Needs checking',
     reason: 'Reason for assessment',
     revision: 'Suggested revision',
     unknown: 'Not established by these sources',
-    selected: 'Selected perspective',
-    evidence: 'Filing excerpt',
-    question: 'Question to check',
-    meaning: 'Implication for the perspective',
-    noEvidence: 'Insufficient evidence.',
+    excerpt: 'Filing excerpt',
+    history: 'Previous perspectives',
+    quantity: 'Shares held',
+    average: 'Average cost',
+    since: 'Observed since',
+    terms: 'Terms',
+    sources: 'Sources',
     latest: 'Latest',
-    source: 'Open source'
+    missing: 'No verified financial data',
+    yoy: 'Compared with the same quarter a year earlier',
+    qoq: 'Compared with the previous quarter',
+    pp: 'Difference between percentages',
+    margin: 'Operating income divided by revenue',
+    calculated: 'Changes calculated from comparable quarters'
   },
   ja: {
+    report: 'Stock Peek AIレポート',
+    perspective: '自分の見方',
+    supported: '根拠と整合',
+    uncertain: '追加確認',
     reason: '判断理由',
     revision: '修正案',
     unknown: 'この資料では確認できない点',
-    selected: '選択した見方',
-    evidence: '開示原文',
-    question: '確認する問い',
-    meaning: '見方への意味',
-    noEvidence: '根拠が不足しています。',
+    excerpt: '開示原文',
+    history: '以前の見方',
+    quantity: '保有数量',
+    average: '平均取得価格',
+    since: '観察開始',
+    terms: '用語',
+    sources: '出典',
     latest: '最新',
-    source: '原文を見る'
+    missing: '確認済みの業績データなし',
+    yoy: '前年同期との比較',
+    qoq: '前四半期との比較',
+    pp: '比率の差',
+    margin: '営業利益 ÷ 売上高',
+    calculated: '比較可能な四半期から計算'
   },
   ar: {
+    report: 'تقرير Stock Peek',
+    perspective: 'منظوري',
+    supported: 'يتفق مع الأدلة',
+    uncertain: 'يحتاج إلى تحقق',
     reason: 'سبب التقييم',
     revision: 'التعديل المقترح',
     unknown: 'ما لم تثبته هذه المصادر',
-    selected: 'المنظور المختار',
-    evidence: 'مقتطف من الإفصاح',
-    question: 'سؤال للتحقق',
-    meaning: 'دلالته للمنظور',
-    noEvidence: 'الأدلة غير كافية.',
+    excerpt: 'مقتطف من الإفصاح',
+    history: 'المنظورات السابقة',
+    quantity: 'الأسهم المملوكة',
+    average: 'متوسط التكلفة',
+    since: 'بداية المتابعة',
+    terms: 'المصطلحات',
+    sources: 'المصادر',
     latest: 'الأحدث',
-    source: 'فتح المصدر'
+    missing: 'لا توجد بيانات مالية مؤكدة',
+    yoy: 'مقارنة بالربع نفسه من العام السابق',
+    qoq: 'مقارنة بالربع السابق',
+    pp: 'الفرق بين النسبتين',
+    margin: 'الربح التشغيلي ÷ الإيرادات',
+    calculated: 'محسوب من أرباع قابلة للمقارنة'
   }
 }
-function displayAmount(value, unit, lang) {
+const locales = { ko: 'ko-KR', en: 'en-US', ja: 'ja-JP', ar: 'ar' }
+function displayAmount(value, unit, lang, withUnit = true) {
   if (lang === 'ko' && unit === 'KRW' && Math.abs(value) >= 100000000)
     return (
       new Intl.NumberFormat('ko-KR', { maximumFractionDigits: 1 }).format(value / 100000000) +
-      '억원'
+      (withUnit ? '억원' : '')
     )
-  const locale = { ko: 'ko-KR', en: 'en-US', ja: 'ja-JP', ar: 'ar' }[lang]
-  const size = Math.abs(value) >= 1000000 ? 'compact' : 'standard'
+  const notation = Math.abs(value) >= 1000000 ? 'compact' : 'standard'
   return (
-    new Intl.NumberFormat(locale, { notation: size, maximumFractionDigits: 2 }).format(value) +
-    ' ' +
-    unit
+    new Intl.NumberFormat(locales[lang], { notation, maximumFractionDigits: 2 }).format(value) +
+    (withUnit ? ' ' + unit : '')
   )
 }
 
-// Render up to two financial series, in chronological order supplied by the
-// official-data adapter. Values and labels never come from the language model.
-function financialPanels(facts, ids, lang) {
-  const groups = new Map()
-  for (const fact of facts) {
-    const group = groups.get(fact.label) || []
-    if (group.length && group[0].unit !== fact.unit) fail('FACT_UNIT')
-    if (group.some((f) => f.period === fact.period)) fail('FACT_PERIOD')
-    group.push(fact)
-    groups.set(fact.label, group)
-  }
-  if (groups.size > 2) fail('FACT_SERIES')
-  return [...groups.entries()]
-    .map(([label, all]) => {
-      const rows = all.slice(-5)
-      const lo = Math.min(0, ...rows.map((f) => f.value))
-      const hi = Math.max(0, ...rows.map((f) => f.value))
-      const span = hi - lo || 1
-      const y = (v) => 6 + (40 * (hi - v)) / span
-      const zero = y(0)
-      const bars = rows
-        .map((f, i) => {
-          const x = 10 + 38 * i,
-            pos = y(f.value)
-          return `<rect x="${x}" y="${Math.min(pos, zero).toFixed(2)}" width="23" height="${Math.abs(pos - zero).toFixed(2)}" fill="${i === rows.length - 1 ? '#1f3a5f' : '#92a4b8'}"/>`
-        })
-        .join('')
-      const table = rows
-        .map(
-          (f, i) =>
-            `<tr class="${i === rows.length - 1 ? 'latest' : ''}"><td>${esc(f.period)}</td><td title="${esc(f.value + ' ' + f.unit)}">${esc(displayAmount(f.value, f.unit, lang))}</td><td><a href="#src-${ids.get(f.sourceId)}">[${ids.get(f.sourceId)}]</a></td></tr>`
-        )
-        .join('')
-      return `<div class="panel"><strong>${esc(label)}</strong><svg viewBox="0 0 200 50" role="img" aria-label="${esc(label)}"><line x1="4" y1="${zero.toFixed(2)}" x2="196" y2="${zero.toFixed(2)}" stroke="#4b5768" stroke-width="0.7"/>${bars}</svg><table>${table}</table></div>`
-    })
-    .join('')
+// Only explicit comparable quarter intervals qualify. A filing date or a
+// report label alone does not establish a standalone quarter.
+function quarterRange(f) {
+  if (
+    f.basis !== 'quarter' ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(f.start || '') ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(f.end || '')
+  )
+    return null
+  const start = Date.parse(f.start),
+    end = Date.parse(f.end),
+    day = 86400000
+  if (
+    !Number.isFinite(start) ||
+    !Number.isFinite(end) ||
+    end < start ||
+    (end - start) / day < 74 ||
+    (end - start) / day > 100
+  )
+    return null
+  if (
+    new Date(start).toISOString().slice(0, 10) !== f.start ||
+    new Date(end).toISOString().slice(0, 10) !== f.end
+  )
+    return null
+  return { start, end }
+}
+export function comparableChanges(rows) {
+  const current = rows.at(-1),
+    c = current && quarterRange(current),
+    day = 86400000
+  if (!c) return { yoy: null, qoq: null }
+  const candidates = rows
+    .slice(0, -1)
+    .filter((f) => f.unit === current.unit)
+    .map((f) => ({ f, range: quarterRange(f) }))
+    .filter((x) => x.range)
+  const q = candidates.filter((x) => x.range.end + day === c.start)
+  const y = candidates.filter((x) => {
+    const a = x.range
+    return (
+      Math.abs((c.start - a.start) / day - 365.25) <= 7 &&
+      Math.abs((c.end - a.end) / day - 365.25) <= 7
+    )
+  })
+  const change = (matches) =>
+    matches.length === 1 && matches[0].f.value > 0
+      ? {
+          value: compareFactValues(current.value, matches[0].f.value),
+          sourceId: matches[0].f.sourceId
+        }
+      : null
+  return { yoy: change(y), qoq: change(q) }
 }
 
-/** Safe, static print HTML. Actual PDF page count must still be checked. */
+function financialPanels(facts, ids, lang) {
+  const groups = new Map(),
+    e = editorial[lang]
+  for (const f of facts) {
+    const group = groups.get(f.label) || []
+    if (group.length && group[0].unit !== f.unit) fail('FACT_UNIT')
+    if (group.some((x) => x.period === f.period)) fail('FACT_PERIOD')
+    group.push(f)
+    groups.set(f.label, group)
+  }
+  if (groups.size > 2) fail('FACT_SERIES')
+  const chart = [...groups.entries()]
+    .map(([label, all]) => {
+      const rows = all.slice(-5),
+        W = 208,
+        H = 108,
+        step = W / 5
+      const lo = Math.min(0, ...rows.map((f) => f.value)),
+        hi = Math.max(0, ...rows.map((f) => f.value))
+      const span = hi - lo || 1,
+        top = 17,
+        bottom = lo < 0 ? H - 26 : H - 15
+      const y = (v) => top + ((hi - v) / span) * (bottom - top),
+        zero = y(0)
+      const bars = rows
+        .map((f, i) => {
+          const x = step * i + step / 2,
+            pos = y(f.value),
+            last = i === rows.length - 1
+          return (
+            '<rect x="' +
+            (x - 10.5) +
+            '" y="' +
+            Math.min(pos, zero).toFixed(2) +
+            '" width="21" height="' +
+            Math.abs(pos - zero).toFixed(2) +
+            '" fill="' +
+            (last ? '#15171c' : '#b4bac4') +
+            '"/>' +
+            '<text x="' +
+            x +
+            '" y="' +
+            (f.value >= 0 ? pos - 4 : pos + 11).toFixed(2) +
+            '" text-anchor="middle" font-size="10.3" font-weight="' +
+            (last ? '700' : '400') +
+            '" fill="#15171c">' +
+            esc(displayAmount(f.value, f.unit, lang, false)) +
+            '</text>' +
+            '<text x="' +
+            x +
+            '" y="' +
+            (H - 2) +
+            '" text-anchor="middle" font-size="10.3" fill="#5a606b">' +
+            esc(f.period) +
+            '</text>'
+          )
+        })
+        .join('')
+      const latest = rows.at(-1),
+        source = ids.get(latest.sourceId)
+      const unit =
+        lang === 'ko' && latest.unit === 'KRW' && Math.abs(latest.value) >= 100000000
+          ? '억원'
+          : latest.unit
+      return (
+        '<div class="chart-block"><h4>' +
+        esc(label) +
+        ' <span>' +
+        esc(unit) +
+        '</span> <sup><a href="#src-' +
+        source +
+        '">[' +
+        source +
+        ']</a></sup></h4>' +
+        '<svg viewBox="0 0 ' +
+        W +
+        ' ' +
+        H +
+        '" role="img" aria-label="' +
+        esc(label) +
+        '">' +
+        bars +
+        '<line x1="0" x2="' +
+        W +
+        '" y1="' +
+        zero.toFixed(2) +
+        '" y2="' +
+        zero.toFixed(2) +
+        '" stroke="#15171c" stroke-width=".8"/></svg></div>'
+      )
+    })
+    .join('')
+  const changes = [...groups.entries()]
+    .map(([label, rows]) => ({ label, rows, ...comparableChanges(rows) }))
+    .filter((r) => r.yoy || r.qoq)
+  if (!changes.length) return chart
+  const pct = (v, currentSource) =>
+    v == null
+      ? '—'
+      : (v.value > 0 ? '+' : '') +
+        v.value.toFixed(1) +
+        '%' +
+        '<sup><a href="#src-' +
+        ids.get(v.sourceId) +
+        '">[' +
+        ids.get(v.sourceId) +
+        ']</a>' +
+        (v.sourceId === currentSource
+          ? ''
+          : '<a href="#src-' + ids.get(currentSource) + '">[' + ids.get(currentSource) + ']</a>') +
+        '</sup>'
+  const table =
+    '<div class="side-block"><table><thead><tr><th></th><th title="' +
+    esc(e.yoy) +
+    '">YoY</th><th title="' +
+    esc(e.qoq) +
+    '">QoQ</th></tr></thead><tbody>' +
+    changes
+      .map(
+        (r) =>
+          '<tr><td>' +
+          esc(r.label) +
+          '</td><td class="' +
+          (r.yoy?.value < 0 ? 'down' : '') +
+          '">' +
+          pct(r.yoy, r.rows.at(-1).sourceId) +
+          '</td><td class="' +
+          (r.qoq?.value < 0 ? 'down' : '') +
+          '">' +
+          pct(r.qoq, r.rows.at(-1).sourceId) +
+          '</td></tr>'
+      )
+      .join('') +
+    '</tbody></table><small>' +
+    esc(e.calculated) +
+    '</small></div>'
+  return chart + table
+}
+
+// Optional editorial marks are local-only. Ignore ambiguous/overlapping spans
+// rather than marking a prediction as a verified fact.
+function markedMemo(memo, marks) {
+  if (!Array.isArray(marks) || marks.length > 3) return { html: esc(memo), kinds: [] }
+  const spans = []
+  for (const m of marks) {
+    if (!m || !['supported', 'uncertain'].includes(m.kind) || typeof m.text !== 'string' || !m.text)
+      continue
+    const t = clean(m.text),
+      i = memo.indexOf(t)
+    if (!t || i < 0 || memo.indexOf(t, i + t.length) >= 0) continue
+    spans.push({ start: i, end: i + t.length, kind: m.kind })
+  }
+  spans.sort((a, b) => a.start - b.start)
+  if (spans.some((s, i) => i > 0 && s.start < spans[i - 1].end))
+    return { html: esc(memo), kinds: [] }
+  let html = '',
+    pos = 0
+  for (const s of spans) {
+    html +=
+      esc(memo.slice(pos, s.start)) +
+      '<span class="mark-' +
+      s.kind +
+      '">' +
+      esc(memo.slice(s.start, s.end)) +
+      '</span>'
+    pos = s.end
+  }
+  return { html: html + esc(memo.slice(pos)), kinds: [...new Set(spans.map((s) => s.kind))] }
+}
+
+function localDetails(local, e) {
+  if (!local || typeof local !== 'object') return ''
+  const fields = [
+    ['quantity', e.quantity],
+    ['avgPrice', e.average],
+    ['observedSince', e.since]
+  ]
+    .filter(([k]) => typeof local[k] === 'string' && local[k].trim() && local[k].length <= 60)
+    .map(([k, label]) => '<tr><td>' + esc(label) + '</td><td>' + esc(local[k]) + '</td></tr>')
+    .join('')
+  return fields
+    ? '<div class="side-block"><table class="personal">' + fields + '</table></div>'
+    : ''
+}
+
+function localHistory(local, e) {
+  if (!Array.isArray(local?.history)) return ''
+  const rows = local.history
+    .slice(0, 2)
+    .filter(
+      (h) =>
+        h &&
+        typeof h.text === 'string' &&
+        h.text.length <= 150 &&
+        typeof h.date === 'string' &&
+        h.date.length <= 30
+    )
+  if (!rows.length) return ''
+  return (
+    '<div class="history"><small>' +
+    esc(e.history) +
+    '</small>' +
+    rows
+      .map(
+        (h) =>
+          '<div><small>' +
+          esc(String(h.version || '').slice(0, 12)) +
+          ' ' +
+          esc(h.date) +
+          '</small><p>' +
+          esc(h.text) +
+          (typeof h.reason === 'string' && h.reason.length <= 40 && h.reason
+            ? '<small>' + esc(h.reason) + '</small>'
+            : '') +
+          '</p></div>'
+      )
+      .join('') +
+    '</div>'
+  )
+}
+
+/** Editorial print layout. localContext is rendered locally only and must never
+ * be passed to a model or server. Actual PDF page count is checked separately. */
 export function renderTrialReport({
   company,
   asOf,
@@ -343,76 +628,177 @@ export function renderTrialReport({
   memo = '',
   facts = [],
   sources = [],
-  narrative
+  narrative,
+  localContext = null
 }) {
-  const lang = Object.hasOwn(labels, locale) ? locale : 'ko'
-  const l = labels[lang],
-    e = extra[lang],
-    ctx = contextOf({ memo, facts, sources })
-  const n = validateTrialNarrative(narrative, { memo, facts, sources })
+  const lang = Object.hasOwn(labels, locale) ? locale : 'ko',
+    l = labels[lang],
+    e = editorial[lang]
+  const ctx = contextOf({ memo, facts, sources }),
+    n = validateTrialNarrative(narrative, { memo, facts, sources })
   const ids = new Map([...ctx.byId.keys()].map((id, i) => [id, i + 1]))
   const cite = (c) =>
-    `<sup><a href="#src-${ids.get(c.sourceId)}">[${ids.get(c.sourceId)}]</a></sup>`
-  const quotes = (list) =>
-    list
-      .map(
-        (c) =>
-          `<blockquote><small>${esc(e.evidence)}</small><p>“${esc(c.quote)}”${cite(c)}</p></blockquote>`
-      )
-      .join('')
+    '<sup><a href="#src-' + ids.get(c.sourceId) + '">[' + ids.get(c.sourceId) + ']</a></sup>'
+  const quotes = (list) => list.map((c) => '<p>' + esc(c.quote) + cite(c) + '</p>').join('')
   const verdict = l[9 + opinions.indexOf(n.view.verdict)]
-  const f = financialPanels(ctx.facts, ids, lang)
+  const marked = markedMemo(ctx.memo, localContext?.memoMarks)
+  const legend = marked.kinds
+    .map((k) => '<span class="mark-' + k + '">' + esc(e[k]) + '</span>')
+    .join(' ')
+  const memoClass =
+    Array.from(ctx.memo).length > 95 ? 'long' : Array.from(ctx.memo).length > 55 ? 'mid' : ''
   const checkpoints = n.checkpoints
     .map(
       (c) =>
-        `<div class="checkpoint"><small>${esc(c.when)}</small><p><b>${esc(c.check)}</b>${cite(c.evidence)}</p><small>${esc(e.meaning)}</small><p>${esc(c.meaning)}</p></div>`
+        '<div class="checkpoint"><small>' +
+        esc(c.when) +
+        '</small><div><b>' +
+        esc(c.check) +
+        cite(c.evidence) +
+        '</b><br>' +
+        esc(c.meaning) +
+        '</div></div>'
     )
     .join('')
   const refs = [...ctx.byId.values()]
     .map(
       (s) =>
-        `<li id="src-${ids.get(s.id)}"><a href="${esc(s.url)}">${esc(s.title)}</a> · ${esc(s.publishedAt)}</li>`
+        '<li id="src-' +
+        ids.get(s.id) +
+        '"><a href="' +
+        esc(s.url) +
+        '">' +
+        esc(s.title) +
+        '</a> · ' +
+        esc(s.publishedAt) +
+        '</li>'
     )
     .join('')
-  const unknown = n.view.unverified
-    ? `<h2>${esc(e.unknown)}</h2><p>${esc(n.view.unverified)}${cite(n.citations.unverified)}</p>`
+  const f = financialPanels(ctx.facts, ids, lang)
+  const terms = f.includes('>YoY<')
+    ? '<div class="side-block glossary"><b>' +
+      esc(e.terms) +
+      '</b><p><b>YoY</b> ' +
+      esc(e.yoy) +
+      '</p><p><b>QoQ</b> ' +
+      esc(e.qoq) +
+      '</p></div>'
     : ''
-  return `<!doctype html><html lang="${lang}" dir="${lang === 'ar' ? 'rtl' : 'ltr'}"><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
-<title>${esc(text(company, 100))}</title><style>
-@page{size:A4;margin:12mm}*{box-sizing:border-box}
-body{font:10.5pt/1.42 Arial,"Noto Sans CJK KR",sans-serif;color:#1c2330;margin:0}
-header{border-bottom:2px solid #1f3a5f;padding-bottom:8px;margin-bottom:8px}
-h1{font:700 20pt/1.15 Arial,"Noto Sans CJK KR",sans-serif;color:#1c2330;margin:5px 0}
-h3{font-size:14pt;line-height:1.25;color:#1f3a5f;margin:5px 0}
-h2{font-size:11pt;color:#1f3a5f;margin:10px 0 3px}
-p{margin:3px 0}small{font-size:8pt;color:#4b5768}
-.layout{display:table;width:100%;table-layout:fixed}
-.main,.side{display:table-cell;vertical-align:top}
-.main{width:67%;padding-inline-end:12px}.side{width:33%;border-inline-start:1px solid #c8d0db;padding-inline-start:12px}
-.opinion{display:inline-block;background:#1f3a5f;color:white;padding:2px 7px;font-weight:bold}
-.reason{border-inline-start:3px solid #1f3a5f;padding-inline-start:7px;margin:5px 0}
-blockquote{margin:5px 0;padding:4px 7px;background:#f3f5f8;border-inline-start:2px solid #92a4b8;overflow-wrap:anywhere}
-table{border-collapse:collapse;width:100%;font-size:9pt}td{border-bottom:1px solid #dce2e8;padding:2px}
-td:nth-child(2){text-align:end}.latest{font-weight:bold;color:#1f3a5f}
-.panel{margin:0 0 9px;break-inside:avoid}.panel svg{display:block;width:100%;height:auto}
-sup{font-size:7pt}a{color:#1f3a5f;text-decoration:underline}
-.checkpoint{border-top:1px solid #c8d0db;padding:4px 0;break-inside:avoid}
-section{break-inside:auto}ol{padding-inline-start:16px;margin:3px 0}
-li{font-size:8pt;color:#4b5768;overflow-wrap:anywhere;margin:3px 0}
-</style></head><body><header><small>${esc(l[0])} · ${esc(text(asOf, 40))}</small>
-<h1>${esc(text(company, 100))}</h1><h3>${esc(n.title)}${cite(n.citations.title)}</h3>
-<p>${esc(n.summary)}${cite(n.citations.summary)}</p></header>
-<div class="layout"><main class="main">
-<section><h2>${esc(l[2])} <span class="opinion">${esc(verdict)}</span></h2>
-${ctx.memo ? `<small>${esc(e.selected)}</small><p>${esc(ctx.memo)}</p>` : ''}
-<div class="reason"><small>${esc(e.reason)}</small><p>${esc(n.view.comment)}${cite(n.citations.comment)}</p></div>
-${n.view.support.length ? `<h2>${esc(l[3])}</h2>${quotes(n.view.support)}` : ''}
-${n.view.reconsider.length ? `<h2>${esc(l[4])}</h2>${quotes(n.view.reconsider)}` : ''}
-${unknown}
-${n.view.revision ? `<small>${esc(e.revision)}</small><p>${esc(n.view.revision)}${cite(n.citations.revision)}</p>` : ''}</section>
-${checkpoints ? `<section><h2>${esc(l[5])}</h2>${checkpoints}</section>` : ''}
-<section><h2>${esc(l[6])}</h2><p>${esc(n.conclusion)}${cite(n.citations.conclusion)}</p></section>
-</main><aside class="side"><section><h2>${esc(l[1])}</h2>${f || `<small>${esc(e.noEvidence)}</small>`}</section>
-<section><h2>${esc(l[7])}</h2><ol>${refs}</ol></section></aside></div></body></html>`
+  return (
+    '<!doctype html><html lang="' +
+    lang +
+    '" dir="' +
+    (lang === 'ar' ? 'rtl' : 'ltr') +
+    '"><head><meta charset="utf-8">' +
+    '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">' +
+    '<title>' +
+    esc(text(company, 100)) +
+    '</title><style>' +
+    '@page{size:A4;margin:12mm 14mm 10mm}*{box-sizing:border-box}' +
+    'body{font:400 9.8pt/1.65 "Pretendard","Malgun Gothic","Noto Sans CJK KR",sans-serif;color:#15171c;margin:0;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}' +
+    '.top,.key{display:flex;justify-content:space-between;align-items:baseline}.top{font-size:8pt;color:#5a606b;padding-bottom:5px;border-bottom:1px solid #15171c}' +
+    '.company{font-size:11pt;font-weight:700;margin-top:12px}.company span,small{font-size:8pt;font-weight:400;color:#5a606b}' +
+    'h1,.memo,.verdict,.total{font-family:"Noto Serif KR","Noto Serif CJK KR","Batang",serif}' +
+    'h1{font-size:23pt;line-height:1.34;letter-spacing:-.035em;margin:3px 0 18px;font-weight:900}' +
+    '.layout{display:table;width:100%;table-layout:fixed}.main,.side{display:table-cell;vertical-align:top}' +
+    '.main{width:65%;padding-inline-end:8mm}.side{width:35%;border-inline-start:1px solid #cfd3d9;padding-inline-start:5mm}' +
+    '.lead{margin:0 0 18px}.mine{border-top:2px solid #15171c;padding-top:8px}.key{font-size:8pt;color:#5a606b;gap:6px}' +
+    '.memo{font-size:19pt;line-height:1.65;font-weight:700;letter-spacing:-.035em;margin:6px 0}.memo.mid{font-size:14pt}.memo.long{font-size:11pt}' +
+    '.mark-supported{border-bottom:2px solid #1f4fd1}.mark-uncertain{border-bottom:2px dotted #1f4fd1}.legend span{margin-inline-start:8px}' +
+    '.op{display:table;width:100%;margin-top:10px}.verdict,.why{display:table-cell;vertical-align:top}.verdict{width:29%;font-size:16pt;line-height:1.3;color:#1f4fd1;font-weight:900}' +
+    '.fix{font:700 11.5pt/1.6 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;color:#1f4fd1;margin-top:6px}.fix small{display:block;font:400 8pt/1.5 sans-serif}' +
+    'h2{font-size:11pt;line-height:1.5;margin:17px 0 3px;color:#15171c}h2 small{display:block}p{margin:3px 0}' +
+    '.history{border-top:1px solid #cfd3d9;margin-top:14px;padding-top:6px}.history-row,.checkpoint{display:table;width:100%;padding-top:5px}' +
+    '.history-row small,.checkpoint small,.history-row div,.checkpoint div{display:table-cell;vertical-align:top}.history-row small,.checkpoint small{width:29%;color:#5a606b}' +
+    'h3{font-size:10pt;margin:17px 0 4px;padding-top:7px;border-top:1px solid #15171c}' +
+    '.total{border-top:2px solid #15171c;font-size:15pt;line-height:1.5;font-weight:700;margin-top:18px;padding-top:8px}.total small{display:block}' +
+    '.side-block,.chart-block{margin:0 0 13px;break-inside:avoid}.side h4{font-size:9pt;margin:0;line-height:1.5}.side h4 span{font-weight:400;font-size:8pt;color:#5a606b}' +
+    '.chart-block svg{display:block;width:100%;height:auto}table{width:100%;border-collapse:collapse;font-size:9pt;line-height:1.5}' +
+    'td,th{border-top:1px solid #cfd3d9;padding:3px 0;text-align:end}td:first-child,th:first-child{text-align:start}th{font-size:8pt;color:#5a606b;font-weight:400}' +
+    '.personal td{font-size:9pt}.down{color:#b3261e}.glossary,.sources{font-size:8pt;line-height:1.6;color:#5a606b}.glossary b{display:inline-block;min-width:15mm}' +
+    '.sources ol{padding-inline-start:16px;margin:3px 0}.sources a{color:inherit;text-decoration:underline}sup{font-size:6pt;line-height:0;color:#5a606b}a{color:inherit}' +
+    'html[lang=ar] body,html[lang=ar] h1,html[lang=ar] .memo{font-family:"Noto Naskh Arabic","Noto Sans Arabic",serif}' +
+    '</style></head><body><div class="top"><span>' +
+    esc(e.report) +
+    '</span><span>' +
+    esc(text(asOf, 40)) +
+    '</span></div>' +
+    '<div class="company">' +
+    esc(text(company, 100)) +
+    '</div><h1>' +
+    esc(n.title) +
+    cite(n.citations.title) +
+    '</h1>' +
+    '<div class="layout"><main class="main"><p class="lead">' +
+    esc(n.summary) +
+    cite(n.citations.summary) +
+    '</p>' +
+    '<section class="mine">' +
+    (ctx.memo
+      ? '<div class="key"><span>' +
+        esc(e.perspective) +
+        '</span><span class="legend">' +
+        legend +
+        '</span></div>' +
+        '<p class="memo ' +
+        memoClass +
+        '">' +
+        marked.html +
+        '</p>'
+      : '') +
+    '<div class="op"><b class="verdict">' +
+    esc(verdict) +
+    '</b><div class="why"><small>' +
+    esc(e.reason) +
+    '</small><p>' +
+    esc(n.view.comment) +
+    cite(n.citations.comment) +
+    '</p>' +
+    (n.view.revision
+      ? '<div class="fix"><small>' +
+        esc(e.revision) +
+        '</small>' +
+        esc(n.view.revision) +
+        cite(n.citations.revision) +
+        '</div>'
+      : '') +
+    '</div></div>' +
+    localHistory(localContext, e) +
+    '</section>' +
+    (n.view.support.length
+      ? '<h2><small>' + esc(e.excerpt) + '</small>' + esc(l[3]) + '</h2>' + quotes(n.view.support)
+      : '') +
+    (n.view.reconsider.length
+      ? '<h2><small>' +
+        esc(e.excerpt) +
+        '</small>' +
+        esc(l[4]) +
+        '</h2>' +
+        quotes(n.view.reconsider)
+      : '') +
+    (n.view.unverified
+      ? '<h2>' +
+        esc(e.unknown) +
+        '</h2><p>' +
+        esc(n.view.unverified) +
+        cite(n.citations.unverified) +
+        '</p>'
+      : '') +
+    (checkpoints ? '<h3>' + esc(l[5]) + '</h3>' + checkpoints : '') +
+    '</main><aside class="side">' +
+    localDetails(localContext, e) +
+    (f || '<small>' + esc(e.missing) + '</small>') +
+    terms +
+    '<div class="sources"><b>' +
+    esc(e.sources) +
+    '</b><ol>' +
+    refs +
+    '</ol></div></aside></div>' +
+    '<p class="total"><small>' +
+    esc(l[6]) +
+    '</small>' +
+    esc(n.conclusion) +
+    cite(n.citations.conclusion) +
+    '</p></body></html>'
+  )
 }

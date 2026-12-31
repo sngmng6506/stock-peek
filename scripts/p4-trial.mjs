@@ -243,7 +243,17 @@ async function live(configPath) {
             const label = (metricLabels[job.locale || 'ko'] || metricLabels.ko)[f.metric]
             const id = f.metric + ':' + period
             if (!facts.some((x) => x.id === id))
-              facts.push({ id, label, period, value: f.value, unit: f.currency, sourceId: src.id })
+              facts.push({
+                id,
+                label,
+                period,
+                value: f.value,
+                unit: f.currency,
+                sourceId: src.id,
+                ...(f.periodKind === 'duration' && f.periodStart && f.periodEnd
+                  ? { basis: 'quarter', start: f.periodStart, end: f.periodEnd }
+                  : {})
+              })
           }
         }
         const periodOrder = { '1Q': 1, H1: 2, '3Q': 3, FY: 4 }

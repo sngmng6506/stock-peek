@@ -123,3 +123,19 @@ test('model citation IDs resolve only to exact provided source excerpts', async 
     (e) => e.message === 'ERR_REPORT_CITATION' && e.usage.costUsd === 0.01
   )
 })
+
+test('local display context is not sent to the narrator', async () => {
+  let input
+  await runTrialReport({
+    company: 'Example',
+    memo: 'Revenue growth',
+    sources: [source],
+    asOf: '2026-01-02',
+    localContext: { quantity: 'PRIVATE-QUANTITY' },
+    narrate: async (x) => {
+      input = x
+      return { draft, usage: { costUsd: 0 } }
+    }
+  })
+  assert.equal(Object.hasOwn(input, 'localContext'), false)
+})
