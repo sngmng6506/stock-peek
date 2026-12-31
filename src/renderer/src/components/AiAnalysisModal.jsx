@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
+import { displayName } from '../lib/format'
 import { errorText } from '../lib/errors'
 import { getLanguageInfo } from '../../../shared/languages.js'
 
 const MAX_STOCKS = 5
 const MAX_LISTED_REPORTS = 5
 
-export default function AiAnalysisModal({ onClose }) {
+export default function AiAnalysisModal({ quotes, onClose }) {
   const { t, lang } = useI18n()
   const closeRef = useRef(null)
   const [stocks, setStocks] = useState([])
@@ -59,6 +60,12 @@ export default function AiAnalysisModal({ onClose }) {
       active = false
     }
   }, [])
+
+  // Same names as the stock cards; falls back to the symbol until the first quote arrives.
+  function stockName(key) {
+    const quote = quotes.find((item) => item.market + ':' + item.symbol === key)
+    return quote ? displayName(quote, lang) : key.slice(key.indexOf(':') + 1)
+  }
 
   function changeSelected(key) {
     setPreview(null)
@@ -211,7 +218,9 @@ export default function AiAnalysisModal({ onClose }) {
                   onChange={() => changeSelected(key)}
                   disabled={!allowed || (!selected.includes(key) && selected.length >= MAX_STOCKS)}
                 />
-                <span>{key}</span>
+                <span>
+                  <bdi>{stockName(key)}</bdi>
+                </span>
                 {!allowed && <small className="ai-muted">{t('ai.unsupportedMarket')}</small>}
               </label>
             )
@@ -345,7 +354,7 @@ export default function AiAnalysisModal({ onClose }) {
                     {dateFormat.format(new Date(item.createdAt))}
                     {item.noNewEvents && <small className="ai-muted">{t('ai.noNewEvents')}</small>}
                   </span>
-                  <span className="ai-report-stocks">{item.stocks.join(' · ')}</span>
+                  <span className="ai-report-stocks">{item.stocks.map(stockName).join(' · ')}</span>
                   <span className="ai-report-actions">
                     <button
                       className="ai-secondary"

@@ -1,6 +1,6 @@
 // العربية
 export default {
-  'ai.title': 'إعداد تحليل الذكاء الاصطناعي',
+  'ai.title': 'تحليل الذكاء الاصطناعي',
   'ai.previewOnly':
     'تقارير الذكاء الاصطناعي غير متاحة بعد. يمكنك حاليًا معاينة البيانات التي سيتم إرسالها على هذا الجهاز فقط.',
   'ai.stocks': 'الأسهم للتحليل',
@@ -154,6 +154,8 @@ export default {
   'settings.contact': 'تواصل',
   'settings.contactTitle': 'إرسال بريد إلكتروني',
   'settings.language': 'اللغة',
+  'app.updateReady': 'إصدار جديد v{v} · تحديث',
+  'app.updateDownload': 'إصدار جديد v{v} · تنزيل',
   'settings.updateReady': 'تم التنزيل — انقر لإعادة التشغيل',
   'settings.updateDownloading': 'جارٍ التنزيل…',
   'settings.updateManual': 'إصدار جديد — انقر للتنزيل',

@@ -1,6 +1,6 @@
 // 日本語
 export default {
-  'ai.title': 'AI分析の準備',
+  'ai.title': 'AI分析',
   'ai.previewOnly':
     'AIレポートはまだ準備中です。現在は送信予定のデータをこのPCで確認することだけができます。',
   'ai.stocks': '分析対象の銘柄',
@@ -154,6 +154,8 @@ export default {
   'settings.contact': 'お問い合わせ',
   'settings.contactTitle': 'メールで問い合わせる',
   'settings.language': '言語',
+  'app.updateReady': '新バージョン v{v} · 更新',
+  'app.updateDownload': '新バージョン v{v} · ダウンロード',
   'settings.updateReady': 'ダウンロード完了 — クリックで再起動',
   'settings.updateDownloading': 'ダウンロード中…',
   'settings.updateManual': '新しいバージョン — クリックでダウンロード',

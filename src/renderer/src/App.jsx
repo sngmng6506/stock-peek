@@ -26,6 +26,7 @@ import HoldingEditModal from './components/HoldingEditModal'
 import PriceAlertModal from './components/PriceAlertModal'
 import AiAnalysisModal from './components/AiAnalysisModal'
 import { displayName } from './lib/format'
+import UpdateNotice from './components/UpdateNotice'
 import { useI18n } from './i18n'
 import { marketOrder } from '../../shared/markets.js'
 
@@ -115,6 +116,7 @@ function App() {
   const panelRef = useRef(null)
   const cardsRef = useRef(null)
   const cardsInnerRef = useRef(null)
+  const noticeRef = useRef(null)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -167,7 +169,8 @@ function App() {
       const header = panel.querySelector('.panel-header')
       const headerH = header ? header.offsetHeight : 0
       const innerH = inner.offsetHeight
-      let total = headerH + innerH + cardsPadding + borderCompensation
+      const noticeH = noticeRef.current?.offsetHeight || 0
+      let total = headerH + noticeH + innerH + cardsPadding + borderCompensation
 
       const modal = panel.querySelector('.modal')
       if (modal) {
@@ -189,6 +192,7 @@ function App() {
     ro.observe(inner)
     // A modal at its height limit keeps its box size, so watch its contents too.
     const mo = new MutationObserver(measure)
+    if (noticeRef.current) ro.observe(noticeRef.current)
     const modal = panel.querySelector('.modal')
     if (modal) {
       ro.observe(modal)
@@ -342,6 +346,10 @@ function App() {
           </div>
         </header>
 
+        <div className="panel-notice" ref={noticeRef}>
+          <UpdateNotice />
+        </div>
+
         {showHelp && (
           <div className="help-popover">
             <div className="help-row">
@@ -404,7 +412,7 @@ function App() {
           />
         )}
         {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-        {showAi && <AiAnalysisModal onClose={() => setShowAi(false)} />}
+        {showAi && <AiAnalysisModal quotes={stocks} onClose={() => setShowAi(false)} />}
         {showWelcome && <WelcomeModal onClose={() => setShowWelcome(false)} />}
         {alertStock && <PriceAlertModal stock={alertStock} onClose={() => setAlertStock(null)} />}
         {editingHolding && (
