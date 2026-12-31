@@ -158,9 +158,33 @@ export function createOfficialFilingProvider({
     u.searchParams.set('page_count', '100')
     u.searchParams.set('page_no', '1')
     const response = await fetchJson(u.toString())
-    // Don't falsely report complete coverage when API pagination has more pages.
-    if (response?.status === '000' && Number(response.total_page) > 1) error('ERR_DART_PAGINATION')
-    return parseDartList(response, stock, context.asOf, context.since)
+    if (response?.status !== '000')
+      return parseDartList(response, stock, context.asOf, context.since)
+    const pages = response.total_page == null ? 1 : Number(response.total_page)
+    if (!Number.isInteger(pages) || pages < 1 || pages > 20) error('ERR_DART_PAGINATION')
+    if (pages === 1) return parseDartList(response, stock, context.asOf, context.since)
+    // OpenDART may return many filings for a large issuer. Fetch every page;
+    // reject inconsistent or incomplete results rather than claiming no filings.
+    if (!Array.isArray(response.list) || !response.list.length) error('ERR_DART_PAGINATION')
+    const rows = [...response.list]
+    for (let page = 2; page <= pages; page++) {
+      u.searchParams.set('page_no', String(page))
+      const next = await fetchJson(u.toString())
+      if (
+        next?.status !== '000' ||
+        Number(next.total_page) !== pages ||
+        !Array.isArray(next.list) ||
+        !next.list.length
+      )
+        error('ERR_DART_PAGINATION')
+      rows.push(...next.list)
+    }
+    const ids = rows.map((row) => row?.rcept_no)
+    if (ids.some((id) => typeof id !== 'string') || new Set(ids).size !== ids.length)
+      error('ERR_DART_PAGINATION')
+    if (response.total_count != null && Number(response.total_count) !== rows.length)
+      error('ERR_DART_PAGINATION')
+    return parseDartList({ ...response, list: rows }, stock, context.asOf, context.since)
   }
   return {
     async collect(stock, context) {

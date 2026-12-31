@@ -89,3 +89,37 @@ test('narrator records provider cost even for invalid JSON', async () => {
     (e) => e.usage?.costUsd === 0.02
   )
 })
+
+test('model citation IDs resolve only to exact provided source excerpts', async () => {
+  const source = {
+    id: 's1',
+    title: 'Synthetic',
+    url: 'https://www.sec.gov/example',
+    publishedAt: '2026-01-01',
+    text: 'Revenue increased. Operating income declined.'
+  }
+  const ref = { sourceId: 's1', quoteId: 'not-a-real-id' }
+  const draft = {
+    title: 'Review',
+    summary: 'Review results.',
+    view: { verdict: 'defer', support: [], reconsider: [], comment: 'Review.', revision: '' },
+    checkpoints: [],
+    conclusion: 'Review results.',
+    citations: { title: ref, summary: ref, comment: ref, conclusion: ref, revision: null }
+  }
+  const narrate = createTrialNarrator({
+    apiKey: 'test-only',
+    model: 'test/model',
+    fetchImpl: async () => ({
+      ok: true,
+      json: async () => ({
+        usage: { cost: 0.01 },
+        choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(draft) } }]
+      })
+    })
+  })
+  await assert.rejects(
+    narrate({ company: 'Example', sources: [source] }),
+    (e) => e.message === 'ERR_REPORT_CITATION' && e.usage.costUsd === 0.01
+  )
+})

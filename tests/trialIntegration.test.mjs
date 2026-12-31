@@ -89,7 +89,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
     unit: r.currency,
     sourceId: source.id
   }))
-  const q = { sourceId: source.id, quote: 'Revenue was 120.' }
+  const q = { sourceId: source.id, quoteId: 'q0' }
   const draft = {
     title: 'Revenue review',
     summary: 'Revenue was 120.',
