@@ -7,7 +7,7 @@ import {
   analysisConfigFromEnv,
   DEFAULT_ANALYSIS_ENDPOINT
 } from './reportClient.js'
-import { renderTrialReport, validateTrialNarrative } from './trialReport.js'
+import { normalizeWebContext, renderTrialReport, validateTrialNarrative } from './trialReport.js'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 const INVITE = /^[A-Za-z0-9_-]{32,256}$/
@@ -289,8 +289,9 @@ export function normalizeTrialResult(result, request) {
     }
   })
   if (new Set(facts.map((f) => f.label)).size > 2) fail('ERR_TRIAL_RESPONSE')
-  let narrative
+  let narrative, webContext
   try {
+    webContext = normalizeWebContext(result.webContext)
     narrative = validateTrialNarrative(result.narrative, {
       memo: request.memo.text,
       facts,
@@ -307,7 +308,8 @@ export function normalizeTrialResult(result, request) {
       sources,
       financialSources: checkedFinancialSources,
       coverage,
-      narrative
+      narrative,
+      webContext
     })
   } catch {
     fail('ERR_TRIAL_RESPONSE')
@@ -325,7 +327,8 @@ export function normalizeTrialResult(result, request) {
     facts,
     sources,
     financialSources: checkedFinancialSources,
-    coverage
+    coverage,
+    ...(webContext ? { webContext } : {})
   }
 }
 

@@ -1,0 +1,303 @@
+// Offline only: every upstream response is mocked.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  confirmedDate,
+  createOfficialCompanyLookup,
+  createWebContextProvider,
+  WEB_MAX_TOKENS,
+  WEB_PLUGIN
+} from '../server/p4/webContext.js'
+import { normalizeWebContext } from '../server/p4/reportTrial.js'
+import { cappedModelFetch } from '../stockpeek-proxy/functions/api/report.js'
+import { createReportService } from '../server/p4/reportService.js'
+import { buildTrialBody, normalizeTrialResult } from '../src/shared/trialClient.js'
+import { trialReportHtml } from '../src/shared/trialLocal.js'
+import { createFetchers, generateReport, parseArgs } from '../scripts/report-run.mjs'
+import { demoConfig, demoFetch, demoNow, demoOptions } from '../scripts/report-demo.mjs'
+
+const asOf = '2026-12-31T12:00:00.000Z'
+const stock = { market: 'US', symbol: 'TEST', key: 'US:TEST' }
+const article = {
+  url: 'https://news.example.com/2026/12/20/orders',
+  title: 'Example Corp wins orders',
+  content: 'Example Corp reported 12 new orders. Rival Inc competes in the same market.'
+}
+const annotate = (c) => ({ type: 'url_citation', url_citation: c })
+const reply = (items, { cost = 0.01, annotations = [annotate(article)] } = {}) =>
+  Response.json({
+    usage: { cost },
+    choices: [
+      { finish_reason: 'stop', message: { content: JSON.stringify({ items }), annotations } }
+    ]
+  })
+const newsItem = {
+  headline: 'New orders',
+  summary: 'The article reports 12 orders.',
+  url: article.url,
+  publishedAt: '2026-12-20'
+}
+const peer = {
+  market: 'US',
+  symbol: 'RIVL',
+  mention: 'Rival Inc',
+  reason: 'Competes in the same market.',
+  url: article.url
+}
+const lookup = async (_market, symbol) =>
+  ({
+    TEST: { name: 'Example Corp', industry: '367' },
+    RIVL: { name: 'Rival Inc', industry: '367' }
+  })[symbol] || null
+function provider({ news = [newsItem], peers = [peer], options, find = lookup } = {}) {
+  const sent = []
+  const web = createWebContextProvider({
+    apiKey: 'offline',
+    model: 'offline/test',
+    lookup: find,
+    fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body)
+      sent.push(body)
+      return reply(
+        body.response_format.json_schema.name === 'stock_peek_news' ? news : peers,
+        options
+      )
+    }
+  })
+  return { web, sent }
+}
+const collect = (web) => web.collect({ stock, company: 'Example Corp', locale: 'en', asOf })
+
+test('web context keeps only cited news and officially listed companies', async () => {
+  const { web, sent } = provider({
+    news: [
+      newsItem,
+      { ...newsItem, url: 'https://invented.example.com/a' },
+      { ...newsItem, summary: 'The article reports 99 orders.' }
+    ],
+    peers: [
+      { ...peer, symbol: 'FAKE' },
+      { ...peer, symbol: 'TEST' },
+      { ...peer, mention: 'Unmentioned Ltd' },
+      peer
+    ]
+  })
+  const { context, charges } = await collect(web)
+  assert.deepEqual(charges, [0.01, 0.01])
+  assert.equal(context.news.length, 1)
+  assert.equal(context.news[0].publishedAt, '2026-12-20')
+  assert.deepEqual(
+    context.peers.map((p) => [p.symbol, p.name, p.sameIndustry]),
+    [['RIVL', 'Rival Inc', true]]
+  )
+  assert.deepEqual(context.issues, [])
+  assert.deepEqual(sent[0].plugins, [WEB_PLUGIN])
+})
+
+test('failed or uncited searches are failures, not an empty news claim', async () => {
+  const uncited = await collect(provider({ options: { annotations: [] } }).web)
+  assert.deepEqual(uncited.context.issues, ['news', 'peers'])
+  const down = createWebContextProvider({
+    apiKey: 'offline',
+    model: 'offline/test',
+    lookup,
+    fetchImpl: async () => {
+      throw new Error('network')
+    }
+  })
+  const failed = await collect(down)
+  assert.deepEqual(failed.charges, [null, null])
+  assert.deepEqual(failed.context.issues, ['news', 'peers'])
+  const registry = await collect(
+    provider({
+      find: async () => {
+        throw new Error('down')
+      }
+    }).web
+  )
+  assert.deepEqual(registry.context.issues, ['peers'])
+  assert.equal(registry.context.news.length, 1)
+})
+
+test('publication dates need support in the cited page; stale news is dropped', async () => {
+  const cited = (text) => ({ url: 'https://example.com/a', text })
+  assert.equal(confirmedDate('2026-12-20', cited('December 20, 2026')), '2026-12-20')
+  assert.equal(confirmedDate('2026-12-02', cited('2026년 12월 2일')), '2026-12-02')
+  assert.equal(confirmedDate('2026-12-02', cited('2026.12.20')), null)
+  assert.equal(confirmedDate('2026-02-31', cited('2026-02-31')), null)
+  const old = { ...article, url: 'https://news.example.com/2025/01/10/old' }
+  const { web } = provider({
+    news: [{ ...newsItem, url: old.url, publishedAt: '2025-01-10' }],
+    options: { annotations: [annotate(old), annotate(article)] }
+  })
+  assert.equal((await collect(web)).context.news.length, 0)
+})
+
+test('normalization rejects unsafe links and advice', () => {
+  const news = (extra) => ({ news: [{ ...newsItem, ...extra }], peers: [], issues: [] })
+  assert.equal(normalizeWebContext(null), null)
+  for (const url of ['javascript:alert(1)', 'http://example.com/', 'https://127.0.0.1/a'])
+    assert.equal(normalizeWebContext(news({ url })).news.length, 0)
+  assert.equal(normalizeWebContext(news({ summary: '지금 매수하세요' })).news.length, 0)
+  assert.throws(() => normalizeWebContext({ news: 'x' }), /ERR_REPORT_WEB/)
+})
+
+test('official lookup matches the exact ticker and code in SEC and OpenDART', async () => {
+  const find = createOfficialCompanyLookup({
+    secUserAgent: 'test test@example.com',
+    dartApiKey: 'offline',
+    resolveDartCorpCode: async () => '00126380',
+    fetchJson: async (url) =>
+      url.includes('company_tickers')
+        ? { fields: ['cik', 'name', 'ticker', 'exchange'], data: [[320193, 'X', 'TEST', 'N']] }
+        : url.includes('/submissions/')
+          ? { cik: '0000320193', name: 'Example Corp', sic: '3674' }
+          : {
+              status: '000',
+              stock_code: '005930',
+              stock_name: '예시전자',
+              corp_name: '예시전자(주)',
+              induty_code: '264'
+            }
+  })
+  assert.deepEqual(await find('US', 'TEST'), { name: 'Example Corp', industry: '367' })
+  assert.equal(await find('US', 'NOPE'), null)
+  assert.deepEqual(await find('KR', '005930'), { name: '예시전자', industry: '264' })
+  assert.equal(await find('KR', '000660'), null)
+})
+
+test('web search is refused unless enabled, exact and within the call limit', async () => {
+  const url = 'https://openrouter.ai/api/v1/chat/completions'
+  const base = { promptPrice: 1, completionPrice: 2, maxCallMicroUsd: 100000 }
+  const body = {
+    model: 'offline/test',
+    max_tokens: WEB_MAX_TOKENS,
+    stream: false,
+    plugins: [WEB_PLUGIN],
+    messages: []
+  }
+  let count = 0
+  const send = (config, data) =>
+    cappedModelFetch(
+      async () => (count++, Response.json({})),
+      config,
+      'offline/test'
+    )(url, {
+      method: 'POST',
+      body: JSON.stringify(data)
+    })
+  await assert.rejects(send(base, body), /COST_CONFIG/)
+  const on = { ...base, webEnabled: true }
+  await send(on, body)
+  await assert.rejects(
+    send(on, { ...body, plugins: [{ ...WEB_PLUGIN, max_results: 50 }] }),
+    /COST_CONFIG/
+  )
+  await assert.rejects(send({ ...on, maxCallMicroUsd: 50000 }, body), /COST_CONFIG/)
+  assert.equal(count, 1)
+})
+
+const source = {
+  id: 'sec:0000320193-26-000001',
+  title: 'SEC Form 10-Q',
+  url: 'https://www.sec.gov/Archives/edgar/data/320193/000032019326000001/test.htm',
+  publishedAt: '2026-12-01T00:00:00.000Z',
+  text: 'Revenue increased. Operating income declined.'
+}
+const quote = { sourceId: source.id, quote: 'Revenue increased.' }
+const draft = {
+  title: 'Revenue review',
+  summary: 'Revenue increased.',
+  view: {
+    verdict: 'maintain',
+    support: [quote],
+    reconsider: [],
+    supportNote: { headline: 'Revenue', body: 'Revenue increased.', evidence: quote },
+    reconsiderNote: null,
+    comment: 'Revenue increased.',
+    revision: '',
+    unverified: ''
+  },
+  checkpoints: [],
+  conclusion: 'Review the filing.',
+  citations: { title: quote, summary: quote, comment: quote, conclusion: quote }
+}
+async function serve(webContext) {
+  let finished
+  const service = createReportService({
+    collector: {
+      collect: async () => ({
+        company: 'Example Corp',
+        sources: [source],
+        facts: [],
+        coverage: { status: 'ok', issues: [] }
+      })
+    },
+    narrate: async () => ({ draft, usage: { costUsd: 0.02 } }),
+    ledger: {
+      maxCallMicroUsd: 100000,
+      reservedCalls: 4,
+      claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+      finish: async (_a, _b, _c, entry) => {
+        finished = entry
+      }
+    },
+    webContext,
+    now: () => new Date(asOf)
+  })
+  const body = buildTrialBody({
+    stock,
+    memo: { text: 'Revenue will grow' },
+    locale: 'en',
+    requestId: '7fdaf030-1c19-4bce-87a1-888888888888'
+  })
+  const report = normalizeTrialResult(await service('subject', body), body)
+  return { report, finished }
+}
+
+test('web items reach the rendered report, stay separate and yield space first', async () => {
+  const { web, sent } = provider()
+  const { report, finished } = await serve(web)
+  assert.equal(finished.costMicroUsd, 40000)
+  assert.doesNotMatch(JSON.stringify(sent), /Revenue will grow/)
+  const html = trialReportHtml(report)
+  assert.match(html, /Related news/)
+  assert.match(html, /Rival Inc/)
+  assert.match(html, /Same industry code/)
+  assert.doesNotMatch(trialReportHtml({ ...report, renderLevel: 5 }), /Related news/)
+})
+
+test('a failed search keeps the filing report, visible notice and full reservation', async () => {
+  const { report, finished } = await serve({
+    calls: 2,
+    collect: async () => {
+      throw new Error('down')
+    }
+  })
+  assert.equal(finished.state, 'done')
+  assert.equal(finished.costMicroUsd, 220000)
+  assert.match(trialReportHtml(report), /Could not be retrieved/)
+})
+
+test('local command parses tickers and blocks unexpected hosts', async () => {
+  assert.equal(parseArgs(['005930', '관점']).stock.key, 'KR:005930')
+  assert.equal(parseArgs(['nvda']).stock.key, 'US:NVDA')
+  assert.equal(parseArgs(['--check']).check, true)
+  assert.throws(() => parseArgs([]), /ERR_USAGE/)
+  assert.throws(() => parseArgs(['NVDA', 'x'.repeat(151)]), /ERR_MEMO_LENGTH/)
+  const { official, model } = createFetchers(async () => Response.json({}))
+  await assert.rejects(official('https://example.com/'), /ERR_FETCH_HOST/)
+  await assert.rejects(model('https://example.com/'), /ERR_FETCH_HOST/)
+})
+
+test('keyless demo runs the whole local pipeline on fictional responses', async () => {
+  const { result } = await generateReport({
+    options: demoOptions,
+    config: demoConfig,
+    fetchImpl: demoFetch,
+    now: demoNow
+  })
+  assert.equal(result.webContext.news.length, 2)
+  assert.equal(result.webContext.peers.length, 2)
+  assert.match(trialReportHtml(result), /함께 볼 회사/)
+})

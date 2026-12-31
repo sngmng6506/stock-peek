@@ -230,15 +230,23 @@ function costOf(usage) {
  * narrate receives only an allowlist. ledger.claim/finish provides distributed
  * idempotency and quotas. Nothing here bills a customer or logs private text.
  */
-export function createReportService({ collector, narrate, ledger, now = () => new Date() }) {
+export function createReportService({
+  collector,
+  narrate,
+  ledger,
+  webContext = null,
+  now = () => new Date()
+}) {
   if (
     !collector?.collect ||
     typeof narrate !== 'function' ||
     !ledger?.claim ||
     !ledger?.finish ||
-    !Number.isSafeInteger(ledger.maxCallMicroUsd)
+    !Number.isSafeInteger(ledger.maxCallMicroUsd) ||
+    (webContext && typeof webContext.collect !== 'function')
   )
     fail('ERR_REPORT_CONFIG')
+  const reservedCalls = ledger.reservedCalls || 2
   return async function generate(subject, raw) {
     const clock = now()
     const request = validateReportRequest(raw, clock)
@@ -324,7 +332,31 @@ export function createReportService({ collector, narrate, ledger, now = () => ne
         }
       }
       if (!narrative) fail('ERR_REPORT_OUTPUT')
-      const result = { ...base, status: 'generated_unbilled', narrative }
+      // Reference-only news and similar companies. A search failure is shown in
+      // the report and never discards a valid filing report. An unknown charge
+      // is counted at the full per-call limit.
+      let web = null
+      if (webContext) {
+        const found = await webContext
+          .collect({ stock: request.stock, company, locale: request.locale, asOf })
+          .catch(() => null)
+        web = found?.context || { news: [], peers: [], issues: ['news', 'peers'] }
+        for (const usd of found?.charges || Array(webContext.calls || 2).fill(null)) {
+          const charged = costOf({ costUsd: usd })
+          cost += charged ?? ledger.maxCallMicroUsd
+          if (charged > ledger.maxCallMicroUsd) {
+            uncertain = true
+            exceeded = true
+            fail('ERR_REPORT_COST_EXCEEDED')
+          }
+        }
+      }
+      const result = {
+        ...base,
+        status: 'generated_unbilled',
+        narrative,
+        ...(web ? { webContext: web } : {})
+      }
       await ledger.finish(subject, request.requestId, claim.payloadHash, {
         state: 'done',
         generated: true,
@@ -333,9 +365,9 @@ export function createReportService({ collector, narrate, ledger, now = () => ne
       })
       return result
     } catch (error) {
-      // Unknown upstream charges retain the full two-call reservation. A failed
+      // Unknown upstream charges retain the full reservation. A failed
       // final write also leaves the reservation in place; never make a second call.
-      const reserved = ledger.maxCallMicroUsd * 2
+      const reserved = ledger.maxCallMicroUsd * reservedCalls
       const held = exceeded
         ? Math.max(reserved + 1, cost)
         : uncertain

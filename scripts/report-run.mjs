@@ -1,0 +1,343 @@
+// One-command local report. Put two keys in .env, then:
+//   npm run report -- --check
+//   npm run report -- 005930 "HBM 수요가 늘어날 것이다"
+//   npm run report -- NVDA "Data center demand keeps growing" --lang en
+// Runs the same service as the Worker, with an in-memory ledger. No deployment.
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
+import { createReportService } from '../server/p4/reportService.js'
+import { createTrialNarrator } from '../server/p4/trialNarrator.js'
+import { createDartCorpCodeResolver } from '../server/p4/filingText.js'
+import {
+  createOfficialCompanyLookup,
+  createWebContextProvider,
+  WEB_CALLS
+} from '../server/p4/webContext.js'
+import { buildTrialBody, normalizeTrialResult } from '../src/shared/trialClient.js'
+import { trialReportHtml } from '../src/shared/trialLocal.js'
+import { countPdfPages } from '../src/shared/trialPdf.js'
+import { demoConfig, demoFetch, demoNow, demoOptions } from './report-demo.mjs'
+
+const HELP = `사용법:
+  npm run report -- --demo                  키 없이 가상 데이터로 견본 생성
+  npm run report -- --check                 키와 연결만 확인 (AI 호출 없음)
+  npm run report -- 005930 "투자 관점"       한국 종목
+  npm run report -- NVDA "투자 관점"         미국 종목
+옵션: --lang ko|en|ja|ar   --no-web (뉴스·비슷한 회사 제외)`
+const LANGS = ['ko', 'en', 'ja', 'ar']
+const run = promisify(execFile)
+const out = (s) => process.stdout.write(s + '\n')
+
+export function parseArgs(argv) {
+  const opts = { check: false, web: true, locale: 'ko' },
+    rest = []
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i]
+    if (a === '--demo') return demoOptions
+    if (a === '--check') opts.check = true
+    else if (a === '--no-web') opts.web = false
+    else if (a === '--lang') opts.locale = argv[++i]
+    else if (a.startsWith('--')) throw new Error('ERR_USAGE')
+    else rest.push(a)
+  }
+  if (!LANGS.includes(opts.locale) || rest.length > 2 || (!opts.check && !rest.length))
+    throw new Error('ERR_USAGE')
+  if (opts.check) return opts
+  const symbol = rest[0].toUpperCase().replace(/^(?:KR|US):/, '')
+  const market = /^KR:/i.test(rest[0])
+    ? 'KR'
+    : /^US:/i.test(rest[0])
+      ? 'US'
+      : /^\d[0-9A-Z]{5}$/.test(symbol)
+        ? 'KR'
+        : 'US'
+  const memo = rest[1] || ''
+  if (Array.from(memo).length > 150) throw new Error('ERR_MEMO_LENGTH')
+  return { ...opts, stock: { market, symbol, key: market + ':' + symbol }, memo }
+}
+
+// Only these official hosts and OpenRouter can be reached. Redirects are refused.
+const OFFICIAL = ['data.sec.gov', 'www.sec.gov', 'opendart.fss.or.kr', 'dart.fss.or.kr']
+export function createFetchers(fetchImpl, onModelError = () => {}) {
+  const official = async (url, options = {}) => {
+    const u = new URL(url)
+    if (u.protocol !== 'https:' || !OFFICIAL.includes(u.hostname)) throw new Error('ERR_FETCH_HOST')
+    return fetchImpl(u.href, {
+      ...options,
+      redirect: 'error',
+      signal: options.signal || AbortSignal.timeout(30000)
+    })
+  }
+  const fetchJson = async (url, options) => {
+    const res = await official(url, options)
+    if (!res.ok) throw new Error('ERR_SOURCE_HTTP')
+    return res.json()
+  }
+  const model = async (url, options) => {
+    if (new URL(url).origin !== 'https://openrouter.ai') throw new Error('ERR_FETCH_HOST')
+    const res = await fetchImpl(url, { ...options, redirect: 'error' })
+    if (!res.ok) {
+      const body = await res
+        .clone()
+        .json()
+        .catch(() => null)
+      const message = String(body?.error?.message || '')
+      onModelError(
+        `OpenRouter HTTP ${res.status}` +
+          (message ? ': ' + message.replace(/sk-or-\S+/g, '[key]').slice(0, 300) : '')
+      )
+    }
+    return res
+  }
+  return { official, fetchJson, model }
+}
+
+export function createMemoryLedger(maxCallMicroUsd, reservedCalls) {
+  const state = { costMicroUsd: 0 }
+  return {
+    maxCallMicroUsd,
+    reservedCalls,
+    state,
+    claim: async () => ({ kind: 'new', payloadHash: 'local' }),
+    finish: async (_subject, _id, _hash, entry) => {
+      Object.assign(state, { costMicroUsd: entry.costMicroUsd, outcome: entry.state })
+    }
+  }
+}
+
+function configFrom(env) {
+  const missing = ['OPENROUTER_API_KEY', 'DART_API_KEY'].filter((k) => !env[k]?.trim())
+  if (missing.length) throw Object.assign(new Error('ERR_KEYS'), { missing })
+  const maxCallUsd = Number(env.REPORT_LOCAL_MAX_CALL_USD || 0.5)
+  if (!(maxCallUsd > 0 && maxCallUsd <= 10)) throw new Error('ERR_CONFIG')
+  return {
+    openrouter: env.OPENROUTER_API_KEY.trim(),
+    dart: env.DART_API_KEY.trim(),
+    model: env.REPORT_MODEL?.trim() || 'anthropic/claude-sonnet-5.5',
+    agent: env.SEC_USER_AGENT?.trim() || 'StockPeek/1.0 (sngmng6506@gmail.com)',
+    maxCallMicroUsd: Math.ceil(maxCallUsd * 1_000_000)
+  }
+}
+
+export async function checkKeys({ config, fetchImpl }) {
+  const { official, model } = createFetchers(fetchImpl)
+  const attempt = async (name, task) => {
+    try {
+      return { name, ...(await task()) }
+    } catch {
+      return { name, ok: false, detail: '연결 실패 (네트워크·방화벽 확인)' }
+    }
+  }
+  return Promise.all([
+    attempt('OpenDART', async () => {
+      const u = new URL('https://opendart.fss.or.kr/api/company.json')
+      u.searchParams.set('crtfc_key', config.dart)
+      u.searchParams.set('corp_code', '00126380')
+      const data = await (await official(u.href)).json()
+      return data.status === '000'
+        ? { ok: true, detail: '정상' }
+        : { ok: false, detail: `오류 ${data.status}: ${data.message || ''}` }
+    }),
+    attempt('OpenRouter', async () => {
+      const res = await model('https://openrouter.ai/api/v1/key', {
+        headers: { Authorization: 'Bearer ' + config.openrouter },
+        signal: AbortSignal.timeout(20000)
+      })
+      if (!res.ok) return { ok: false, detail: 'HTTP ' + res.status }
+      const left = (await res.json())?.data?.limit_remaining
+      return {
+        ok: true,
+        detail:
+          typeof left === 'number' ? `정상, 남은 한도 $${left.toFixed(2)}` : '정상, 키 한도 없음'
+      }
+    }),
+    attempt('SEC EDGAR', async () => {
+      const res = await official('https://data.sec.gov/submissions/CIK0000320193.json', {
+        headers: { 'User-Agent': config.agent }
+      })
+      await res.body?.cancel()
+      return { ok: res.ok, detail: res.ok ? '정상' : 'HTTP ' + res.status }
+    })
+  ])
+}
+
+export async function generateReport({ options, config, fetchImpl, onModelError, now }) {
+  const { official, fetchJson, model } = createFetchers(fetchImpl, onModelError)
+  const ledger = createMemoryLedger(config.maxCallMicroUsd, 2 + (options.web ? WEB_CALLS : 0))
+  const collector = createReportEvidenceCollector({
+    fetchJson,
+    fetchImpl: official,
+    dartApiKey: config.dart,
+    secUserAgent: config.agent
+  })
+  const narrate = createTrialNarrator({
+    fetchImpl: model,
+    apiKey: config.openrouter,
+    model: config.model
+  })
+  const webContext = options.web
+    ? createWebContextProvider({
+        fetchImpl: model,
+        apiKey: config.openrouter,
+        model: config.model,
+        lookup: createOfficialCompanyLookup({
+          fetchJson,
+          resolveDartCorpCode: createDartCorpCodeResolver({
+            fetchImpl: official,
+            fetchJson,
+            dartApiKey: config.dart
+          }),
+          dartApiKey: config.dart,
+          secUserAgent: config.agent
+        })
+      })
+    : null
+  const service = createReportService({
+    collector,
+    narrate,
+    ledger,
+    webContext,
+    ...(now ? { now } : {})
+  })
+  const body = buildTrialBody({
+    stock: options.stock,
+    memo: { text: options.memo },
+    locale: options.locale,
+    requestId: randomUUID()
+  })
+  try {
+    const result = normalizeTrialResult(await service('local', body), body)
+    return { result, costUsd: ledger.state.costMicroUsd / 1_000_000 }
+  } catch (error) {
+    error.costUsd = ledger.state.costMicroUsd / 1_000_000
+    throw error
+  }
+}
+
+function findBrowser(env) {
+  const bases = [env['ProgramFiles(x86)'], env.ProgramFiles, env.LOCALAPPDATA].filter(Boolean)
+  return [
+    env.REPORT_BROWSER,
+    ...bases.flatMap((b) => [
+      join(b, 'Microsoft/Edge/Application/msedge.exe'),
+      join(b, 'Google/Chrome/Application/chrome.exe')
+    ]),
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium'
+  ].find((p) => p && existsSync(p))
+}
+
+async function printOnePage(report, browser) {
+  const dir = await mkdtemp(join(tmpdir(), 'stock-peek-'))
+  try {
+    let first = null
+    for (const renderLevel of report.webContext ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4]) {
+      const html = join(dir, renderLevel + '.html'),
+        pdf = join(dir, renderLevel + '.pdf')
+      const content = trialReportHtml({ ...report, renderLevel })
+      await writeFile(html, content)
+      await run(
+        browser,
+        [
+          '--headless=new',
+          '--disable-gpu',
+          '--no-first-run',
+          '--user-data-dir=' + join(dir, 'profile'),
+          '--no-pdf-header-footer',
+          '--print-to-pdf=' + pdf,
+          pathToFileURL(html).href
+        ],
+        { timeout: 60000 }
+      )
+      const bytes = await readFile(pdf)
+      const pages = countPdfPages(bytes)
+      first ||= { bytes, pages, content }
+      if (pages === 1) return { bytes, pages, content }
+    }
+    return first
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})
+  }
+}
+
+const MESSAGES = {
+  ERR_USAGE: HELP,
+  ERR_MEMO_LENGTH: '투자 관점은 150자까지 쓸 수 있습니다.',
+  ERR_CONFIG: 'REPORT_LOCAL_MAX_CALL_USD는 0보다 크고 10 이하인 숫자여야 합니다.',
+  ERR_REPORT_SOURCE_UNAVAILABLE:
+    '공시를 불러오지 못했습니다. 종목 코드를 확인하고 --check로 연결을 확인하세요.',
+  ERR_REPORT_GENERATION: 'AI 결과가 검증을 통과하지 못했습니다. 다시 실행해 보세요.',
+  ERR_REPORT_COST_UNKNOWN: 'AI 호출에 실패했거나 비용을 확인하지 못했습니다.',
+  ERR_REPORT_COST_EXCEEDED: 'AI 호출 한 번의 비용이 설정한 상한을 넘어 중단했습니다.',
+  ERR_REPORT_ADVICE: '매수·매도 추천을 요청하는 관점은 분석하지 않습니다.'
+}
+
+async function main() {
+  const options = parseArgs(process.argv.slice(2))
+  if (!options.demo && existsSync('.env')) process.loadEnvFile('.env')
+  const config = options.demo ? demoConfig : configFrom(process.env)
+  if (options.check) {
+    const rows = await checkKeys({ config, fetchImpl: fetch })
+    for (const r of rows) out(`${r.ok ? 'OK  ' : '실패'} ${r.name}: ${r.detail}`)
+    if (rows.some((r) => !r.ok)) process.exitCode = 1
+    return
+  }
+  out(
+    options.demo
+      ? '가상 데이터로 견본을 만듭니다. 실제 기업·기사·AI 호출이 아닙니다.'
+      : `${options.stock.key} 리포트를 만드는 중입니다. 1~3분 걸릴 수 있습니다.`
+  )
+  const { result, costUsd } = await generateReport({
+    options,
+    config,
+    fetchImpl: options.demo ? demoFetch : fetch,
+    ...(options.demo ? { now: demoNow } : {}),
+    onModelError: (message) => process.stderr.write(message + '\n')
+  })
+  if (result.status === 'no_new_filings') return out('최근 90일 동안 새 공시가 없습니다.')
+  await mkdir('.private', { recursive: true })
+  const stamp = result.asOf.slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
+  const base = resolve(
+    '.private',
+    options.demo ? `demo-${Date.now()}` : `report-${options.stock.symbol}-${stamp}`
+  )
+  const browser = findBrowser(process.env)
+  let printed = null
+  if (browser)
+    printed = await printOnePage(result, browser).catch(() => {
+      process.stderr.write('PDF 변환에 실패해 HTML만 저장합니다.\n')
+      return null
+    })
+  await writeFile(base + '.html', printed?.content || trialReportHtml(result))
+  out('저장: ' + base + '.html')
+  if (printed) {
+    await writeFile(base + '.pdf', printed.bytes)
+    out(`저장: ${base}.pdf (${printed.pages ?? '?'}쪽)`)
+  } else if (!browser) out('Edge나 Chrome을 찾지 못해 PDF는 만들지 않았습니다.')
+  if (result.coverage.status === 'partial')
+    out('일부 자료를 불러오지 못했습니다: ' + result.coverage.issues.join(', '))
+  if (result.webContext?.issues.length)
+    out('웹 검색 일부 실패: ' + result.webContext.issues.join(', '))
+  if (!options.demo) out(`AI 비용(추정): $${costUsd.toFixed(4)}`)
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)
+  main().catch((error) => {
+    const code = error?.message
+    process.stderr.write(
+      (code === 'ERR_KEYS'
+        ? `.env 파일에 ${error.missing.join(', ')} 값을 넣어 주세요. (.env.example 참고)`
+        : MESSAGES[code] || (/^ERR_[A-Z_]+$/.test(code) ? code : 'ERR_REPORT_RUN')) + '\n'
+    )
+    if (error?.costUsd) process.stderr.write(`AI 비용(최대 추정): $${error.costUsd.toFixed(4)}\n`)
+    process.exitCode = 1
+  })

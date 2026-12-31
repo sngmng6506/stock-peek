@@ -256,7 +256,7 @@ export default {
   'error.ERR_REPORT_ARCHIVE': '保存されたレポートを読み込めませんでした',
   'error.ERR_REPORT_PDF': 'PDFを作成できませんでした',
   'trial.description':
-    '選択した見方をDART・SECの開示資料と照らし合わせ、銘柄ごとにPDFにまとめます。AIによる参考情報であり、投資の推奨ではありません。',
+    '選択した見方をDART・SECの開示資料と照らし合わせ、関連ニュースと似た会社をウェブで調べて、銘柄ごとにPDFにまとめます。AIによる参考情報であり、投資の推奨ではありません。',
   'trial.sample': '見本レポートを見る',
   'trial.activation': 'ベータ版の利用を有効化',
   'trial.activationHint':

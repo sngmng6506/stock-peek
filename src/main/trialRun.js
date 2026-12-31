@@ -38,7 +38,8 @@ export function createTrialRunner({
   async function onePage(report) {
     // Never shrink fonts or discard the verdict/evidence/conclusion. If even
     // optional history and the third checkpoint cannot be removed safely, fail.
-    for (const level of [0, 1, 2, 3, 4]) {
+    const levels = report.webContext ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4]
+    for (const level of levels) {
       const candidate = { ...report, renderLevel: level }
       const pdf = await printPdf(trialReportHtml(candidate))
       const count = countPdfPages(pdf)

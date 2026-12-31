@@ -156,6 +156,23 @@ export function trialReportHtml(report) {
   if (level >= 3) localContext.history = []
   if (level >= 4 && Array.isArray(narrative.checkpoints))
     narrative.checkpoints = narrative.checkpoints.slice(0, 2)
+  // Reference-only web items yield space before filing evidence ever would.
+  let webContext = report.webContext || null
+  if (webContext && level >= 5) webContext = null
+  else if (webContext) {
+    const [news, peers] = [
+      [3, 3],
+      [3, 2],
+      [2, 2],
+      [2, 1],
+      [1, 1]
+    ][Math.min(level, 4)]
+    webContext = {
+      ...webContext,
+      news: webContext.news.slice(0, news),
+      peers: webContext.peers.slice(0, peers)
+    }
+  }
   return renderTrialReport({
     company: report.company,
     asOf: report.asOf,
@@ -166,6 +183,7 @@ export function trialReportHtml(report) {
     financialSources: report.financialSources || [],
     coverage: report.coverage,
     narrative,
-    localContext
+    localContext,
+    webContext
   })
 }

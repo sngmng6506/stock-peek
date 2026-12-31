@@ -36,15 +36,18 @@ export function createD1ReportLedger({
   monthlyMicroUsd,
   monthlyReports = 3,
   dailyRequests = 20,
+  reservedCalls = 2,
   now = () => new Date()
 }) {
   if (!db?.prepare) throw new Error('ERR_REPORT_CONFIG')
   const rawKey = keyBytes(cacheKey)
   const maxCall = boundedInt(maxCallMicroUsd, 1, 10_000_000)
-  const monthly = boundedInt(monthlyMicroUsd, maxCall * 2, 1_000_000_000)
+  const calls = boundedInt(reservedCalls, 2, 6)
+  const monthly = boundedInt(monthlyMicroUsd, maxCall * calls, 1_000_000_000)
   const quota = boundedInt(monthlyReports, 1, 100)
   const rate = boundedInt(dailyRequests, 1, 1000)
-  const reserve = maxCall * 2 // one draft plus at most one validation retry
+  // One draft, at most one validation retry, plus optional web-search calls.
+  const reserve = maxCall * calls
   // Domain-separated keys: an HMAC fingerprint cannot be reused as an
   // encryption key (or vice versa) if this protocol is extended later.
   const cryptoKeys = (async () => {
@@ -121,6 +124,7 @@ export function createD1ReportLedger({
   }
   return {
     maxCallMicroUsd: maxCall,
+    reservedCalls: calls,
     async betaSubject(token) {
       if (!/^[A-Za-z0-9_-]{43}$/.test(token || '')) return null
       const hash = await sha256(token)

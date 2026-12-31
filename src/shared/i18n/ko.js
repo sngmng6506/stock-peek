@@ -255,7 +255,7 @@ export default {
   'error.ERR_REPORT_ARCHIVE': '저장된 리포트를 읽지 못했어요',
   'error.ERR_REPORT_PDF': 'PDF를 만들지 못했어요',
   'trial.description':
-    'DART·SEC 공시를 선택한 관점과 비교해 종목별 PDF로 정리합니다. AI가 만든 참고용이며 투자 권유가 아닙니다.',
+    'DART·SEC 공시를 선택한 관점과 비교하고 관련 뉴스와 비슷한 회사를 웹에서 찾아 종목별 PDF로 정리합니다. AI가 만든 참고용이며 투자 권유가 아닙니다.',
   'trial.sample': '견본 리포트 보기',
   'trial.activation': '베타 이용 활성화',
   'trial.activationHint':

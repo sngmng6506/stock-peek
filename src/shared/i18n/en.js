@@ -256,7 +256,7 @@ export default {
   'error.ERR_REPORT_ARCHIVE': 'Could not read saved reports',
   'error.ERR_REPORT_PDF': 'Could not create the PDF',
   'trial.description':
-    'Compare your selected perspective with DART and SEC filings and create a PDF per stock. AI-generated information is not investment advice.',
+    'Compare your selected perspective with DART and SEC filings, find related news and similar companies on the web, and create a PDF per stock. AI-generated information is not investment advice.',
   'trial.sample': 'View sample report',
   'trial.activation': 'Activate beta access',
   'trial.activationHint':

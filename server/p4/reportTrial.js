@@ -894,6 +894,171 @@ function localHistory(local, e) {
 
 /** Editorial print layout. localContext is rendered locally only and must never
  * be passed to a model or server. Actual PDF page count is checked separately. */
+const webLabels = {
+  ko: {
+    news: '관련 뉴스',
+    peers: '함께 볼 회사',
+    note: '웹 검색 참고 자료이며 공시 근거와 판단에는 쓰지 않았습니다. 추천이 아닙니다.',
+    undated: '날짜 미확인',
+    industry: '같은 업종 코드',
+    none: '확인된 항목 없음',
+    failed: '불러오지 못함'
+  },
+  en: {
+    news: 'Related news',
+    peers: 'Similar companies',
+    note: 'Web search reference only. Not used as filing evidence or in the assessment. Not a recommendation.',
+    undated: 'Date unconfirmed',
+    industry: 'Same industry code',
+    none: 'No verified items',
+    failed: 'Could not be retrieved'
+  },
+  ja: {
+    news: '関連ニュース',
+    peers: '似た事業の会社',
+    note: 'ウェブ検索による参考情報で、開示の根拠や判断には使っていません。推奨ではありません。',
+    undated: '日付未確認',
+    industry: '同じ業種コード',
+    none: '確認できた項目なし',
+    failed: '取得できませんでした'
+  },
+  ar: {
+    news: 'أخبار ذات صلة',
+    peers: 'شركات مشابهة',
+    note: 'مرجع من البحث على الويب فقط، ولم يُستخدم كدليل إفصاح أو في التقييم. ليست توصية.',
+    undated: 'التاريخ غير مؤكد',
+    industry: 'رمز القطاع نفسه',
+    none: 'لا توجد عناصر مؤكدة',
+    failed: 'تعذر الجلب'
+  }
+}
+
+function webUrl(raw) {
+  try {
+    const u = new URL(raw)
+    if (
+      u.protocol !== 'https:' ||
+      u.username ||
+      u.password ||
+      u.port ||
+      u.href.length > 500 ||
+      !/^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/i.test(u.hostname)
+    )
+      return null
+    u.hash = ''
+    return u.href
+  } catch {
+    return null
+  }
+}
+
+// Reference-only web context, revalidated on the server and again in the app.
+// Invalid items are dropped rather than failing a valid filing report.
+export function normalizeWebContext(raw) {
+  if (raw == null) return null
+  if (typeof raw !== 'object' || !Array.isArray(raw.news) || !Array.isArray(raw.peers)) fail('WEB')
+  const usable = (s, max) =>
+    typeof s === 'string' && clean(s) && length(clean(s)) <= max && !forbidden.test(clean(s))
+  const news = [],
+    peers = [],
+    seen = new Set()
+  for (const n of raw.news.slice(0, 10)) {
+    const url = webUrl(n?.url)
+    if (!url || seen.has(url) || !usable(n.headline, 45) || !usable(n.summary, 110)) continue
+    seen.add(url)
+    news.push({
+      headline: clean(n.headline),
+      summary: clean(n.summary),
+      url,
+      publishedAt: /^\d{4}-\d{2}-\d{2}$/.test(n.publishedAt || '') ? n.publishedAt : null
+    })
+    if (news.length === 3) break
+  }
+  const symbols = new Set()
+  for (const c of raw.peers.slice(0, 10)) {
+    const url = webUrl(c?.url),
+      key = c?.market + ':' + c?.symbol
+    if (
+      !url ||
+      !['KR', 'US'].includes(c.market) ||
+      typeof c.symbol !== 'string' ||
+      !/^[A-Z0-9.&-]{1,20}$/.test(c.symbol) ||
+      symbols.has(key) ||
+      typeof c.name !== 'string' ||
+      !clean(c.name) ||
+      length(clean(c.name)) > 60 ||
+      !usable(c.reason, 90)
+    )
+      continue
+    symbols.add(key)
+    peers.push({
+      market: c.market,
+      symbol: c.symbol,
+      name: clean(c.name),
+      reason: clean(c.reason),
+      url,
+      sameIndustry: c.sameIndustry === true
+    })
+    if (peers.length === 3) break
+  }
+  const issues = ['news', 'peers'].filter(
+    (k) => Array.isArray(raw.issues) && raw.issues.includes(k)
+  )
+  return { news, peers, issues }
+}
+
+function webSection(web, lang) {
+  if (!web) return ''
+  const w = webLabels[lang]
+  const host = (url) => new URL(url).hostname.replace(/^www\./, '')
+  const link = (url) => '<a href="' + esc(url) + '">' + esc(host(url)) + '</a>'
+  const column = (key, rows) =>
+    '<div><h3>' +
+    esc(w[key]) +
+    '</h3>' +
+    (rows.length
+      ? rows.join('')
+      : '<p class="web-meta">' + esc(web.issues.includes(key) ? w.failed : w.none) + '</p>') +
+    '</div>'
+  return (
+    '<section class="web"><div class="web-columns">' +
+    column(
+      'news',
+      web.news.map(
+        (n) =>
+          '<p><b>' +
+          esc(n.headline) +
+          '</b><br>' +
+          esc(n.summary) +
+          ' <span class="web-meta">' +
+          link(n.url) +
+          ' · ' +
+          esc(n.publishedAt || w.undated) +
+          '</span></p>'
+      )
+    ) +
+    column(
+      'peers',
+      web.peers.map(
+        (c) =>
+          '<p><b><bdi>' +
+          esc(c.name) +
+          '</bdi></b> <span class="web-meta">' +
+          esc(c.symbol) +
+          (c.sameIndustry ? ' · ' + esc(w.industry) : '') +
+          '</span><br>' +
+          esc(c.reason) +
+          ' <span class="web-meta">' +
+          link(c.url) +
+          '</span></p>'
+      )
+    ) +
+    '</div><p class="web-meta">' +
+    esc(w.note) +
+    '</p></section>'
+  )
+}
+
 export function renderTrialReport({
   company,
   asOf,
@@ -904,7 +1069,8 @@ export function renderTrialReport({
   sources = [],
   financialSources = [],
   narrative,
-  localContext = null
+  localContext = null,
+  webContext = null
 }) {
   const lang = Object.hasOwn(labels, locale) ? locale : 'ko',
     l = labels[lang],
@@ -1041,6 +1207,7 @@ export function renderTrialReport({
     'td,th{border-top:1px solid #cfd3d9;padding:3px 0;text-align:end}td:first-child,th:first-child{text-align:start}th{font-size:8pt;color:#5a606b;font-weight:400}' +
     '.personal td{font-size:9pt}.down{color:#b3261e}.glossary,.sources,.coverage{font-size:8pt;line-height:1.6;color:#5a606b}.glossary b{display:inline-block;min-width:15mm}.coverage{border-top:1px solid #cfd3d9;margin-bottom:12px;padding-top:5px}' +
     '.sources ol{padding-inline-start:16px;margin:3px 0}.sources a{color:inherit;text-decoration:underline}sup{font-size:6pt;line-height:0;color:#5a606b}a{color:inherit}' +
+    '.web{border-top:1px solid #15171c;margin-top:12px;padding-top:6px;font-size:8.8pt;line-height:1.5;break-inside:avoid}.web-columns{display:table;width:100%;table-layout:fixed}.web-columns>div{display:table-cell;vertical-align:top;width:50%}.web-columns>div+div{padding-inline-start:6mm}.web h3{font-size:10pt;margin:0 0 2px}.web-meta{font-size:8pt;color:#5a606b}' +
     'html[lang=ar] body,html[lang=ar] h1,html[lang=ar] .memo{font-family:"Noto Naskh Arabic","Noto Sans Arabic",serif}' +
     '</style></head><body><div class="top"><span>' +
     esc(e.report) +
@@ -1119,6 +1286,7 @@ export function renderTrialReport({
     '</b><ol>' +
     refs +
     '</ol></div></aside></div>' +
+    webSection(normalizeWebContext(webContext), lang) +
     '<p class="total"><small>' +
     esc(l[6]) +
     '</small>' +

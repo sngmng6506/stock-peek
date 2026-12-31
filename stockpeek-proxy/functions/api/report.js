@@ -3,6 +3,19 @@ import { createD1ReportLedger } from '../../lib/reportLedger.js'
 import { createReportService } from '../../../server/p4/reportService.js'
 import { createReportEvidenceCollector } from '../../../server/p4/reportEvidence.js'
 import { createTrialNarrator } from '../../../server/p4/trialNarrator.js'
+import { createDartCorpCodeResolver } from '../../../server/p4/filingText.js'
+import {
+  createOfficialCompanyLookup,
+  createWebContextProvider,
+  WEB_CALLS,
+  WEB_MAX_TOKENS,
+  WEB_PLUGIN
+} from '../../../server/p4/webContext.js'
+
+// Search fee (USD 0.007 per Exa request, checked 2026-11) and an allowance for
+// result text that OpenRouter adds to the prompt after this request is sent.
+const WEB_FEE_MICROUSD = 7_000
+const WEB_RESULT_TOKENS = 40_000
 
 const headers = {
   'content-type': 'application/json; charset=utf-8',
@@ -20,10 +33,12 @@ const configuredNumber = (value, min, max, integer = false) => {
 }
 
 function configuration(env) {
+  const webEnabled = env.REPORT_WEB_ENABLED === '1'
+  const reservedCalls = 2 + (webEnabled ? WEB_CALLS : 0)
   const maxCallMicroUsd = configuredNumber(env.REPORT_MAX_CALL_MICROUSD, 1, 10_000_000, true)
   const monthlyMicroUsd = configuredNumber(
     env.REPORT_MONTHLY_LIMIT_MICROUSD,
-    maxCallMicroUsd * 2,
+    maxCallMicroUsd * reservedCalls,
     1_000_000_000,
     true
   )
@@ -54,6 +69,8 @@ function configuration(env) {
       throw Error('ERR_REPORT_CONFIG')
   }
   return {
+    webEnabled,
+    reservedCalls,
     maxCallMicroUsd,
     monthlyMicroUsd,
     monthlyReports,
@@ -150,7 +167,15 @@ export function cappedModelFetch(fetchImpl, config, model) {
     } catch {
       return deny()
     }
-    if (data.model !== model || data.max_tokens !== 1600 || data.stream !== false || data.tools)
+    const web = data.plugins !== undefined
+    const maxTokens = web ? WEB_MAX_TOKENS : 1600
+    if (
+      data.model !== model ||
+      data.max_tokens !== maxTokens ||
+      data.stream !== false ||
+      data.tools ||
+      (web && (!config.webEnabled || JSON.stringify(data.plugins) !== JSON.stringify([WEB_PLUGIN])))
+    )
       return deny()
     data.provider = {
       require_parameters: true,
@@ -160,7 +185,11 @@ export function cappedModelFetch(fetchImpl, config, model) {
     data.usage = { include: true }
     const body = JSON.stringify(data)
     const bytes = new TextEncoder().encode(body).byteLength
-    const maxCost = Math.ceil((bytes + 4096) * config.promptPrice + 1600 * config.completionPrice)
+    const maxCost = Math.ceil(
+      (bytes + 4096 + (web ? WEB_RESULT_TOKENS : 0)) * config.promptPrice +
+        maxTokens * config.completionPrice +
+        (web ? WEB_FEE_MICROUSD : 0)
+    )
     if (bytes > 160_000 || maxCost > config.maxCallMicroUsd) return deny()
     return fetchImpl(url, { ...options, body, redirect: 'error' })
   }
@@ -206,6 +235,7 @@ export function createReportApi({
   fetchImpl = (...args) => fetch(...args),
   collectorFactory = createReportEvidenceCollector,
   narratorFactory = createTrialNarrator,
+  webFactory = createWebContextProvider,
   ledgerFactory = createD1ReportLedger,
   now = () => new Date()
 } = {}) {
@@ -228,6 +258,7 @@ export function createReportApi({
         maxCallMicroUsd: config.maxCallMicroUsd,
         monthlyMicroUsd: config.monthlyMicroUsd,
         monthlyReports: config.monthlyReports,
+        reservedCalls: config.reservedCalls,
         now
       })
     } catch {
@@ -262,19 +293,39 @@ export function createReportApi({
       if (!subject) return error(401, 'ERR_REPORT_UNAUTHORIZED')
       const body = await jsonBody(request)
       const official = officialFetch(fetchImpl)
+      const fetchJson = (url, opts) => readBoundedJson(official, url, opts)
       const collector = collectorFactory({
-        fetchJson: (url, opts) => readBoundedJson(official, url, opts),
+        fetchJson,
         fetchImpl: official,
         dartApiKey: env.DART_API_KEY,
         dartCorpMap: config.dartCorpMap,
         secUserAgent: env.SEC_USER_AGENT
       })
+      const modelFetch = cappedModelFetch(fetchImpl, config, env.REPORT_MODEL)
       const narrate = narratorFactory({
-        fetchImpl: cappedModelFetch(fetchImpl, config, env.REPORT_MODEL),
+        fetchImpl: modelFetch,
         apiKey: env.OPENROUTER_API_KEY,
         model: env.REPORT_MODEL
       })
-      const generate = createReportService({ collector, narrate, ledger, now })
+      const webContext = config.webEnabled
+        ? webFactory({
+            fetchImpl: modelFetch,
+            apiKey: env.OPENROUTER_API_KEY,
+            model: env.REPORT_MODEL,
+            lookup: createOfficialCompanyLookup({
+              fetchJson,
+              resolveDartCorpCode: createDartCorpCodeResolver({
+                fetchImpl: official,
+                fetchJson,
+                dartApiKey: env.DART_API_KEY,
+                dartCorpMap: config.dartCorpMap
+              }),
+              dartApiKey: env.DART_API_KEY,
+              secUserAgent: env.SEC_USER_AGENT
+            })
+          })
+        : null
+      const generate = createReportService({ collector, narrate, ledger, webContext, now })
       return reply(200, { ok: true, result: await generate(subject, body) })
     } catch (e) {
       return responseError(e)

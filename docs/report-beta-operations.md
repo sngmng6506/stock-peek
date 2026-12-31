@@ -9,6 +9,7 @@
 3. Worker Secret에 `DART_API_KEY`, `OPENROUTER_API_KEY`, 32바이트 무작위 값을 64자리 16진수로 표현한 `REPORT_CACHE_KEY`를 설정한다. 키는 저장소·앱·채팅에 넣지 않는다. 이미 노출된 키는 먼저 폐기·재발급한다.
 4. 비밀 아닌 Worker 변수로 실제 사용할 `REPORT_MODEL`, 연락처가 있는 `SEC_USER_AGENT`, `REPORT_MAX_INPUT_USD_PER_MILLION`, `REPORT_MAX_OUTPUT_USD_PER_MILLION`, `REPORT_MAX_CALL_MICROUSD`, `REPORT_MONTHLY_LIMIT_MICROUSD`를 명시한다. 가격 단위는 입력·출력 각각 USD/백만 토큰이며, 예산 단위는 1 USD = 1,000,000 microUSD다. 월 1만 원이나 건당 45원을 보장하려면 환율·수수료와 실제 모델 가격을 별도로 확인해 한도를 보수적으로 설정한다.
 5. 모델 라우터는 지정 단가 이하이며 ZDR을 지원하는 제공자만 허용한다. 요청당 직렬화 크기와 최대 출력 토큰에 보수적 여유를 더해 사전 검사하고, 실제 사용량으로 예약액을 정산한다. 토큰 수 추정은 모든 토크나이저에 대한 수학적 상한이 아니다. OpenRouter 측 키 사용 한도도 반드시 설정한다. 비용을 확인할 수 없는 호출은 예약액을 유지하며, 한도를 초과한 호출이 있으면 해당 월 신규 호출을 차단한다.
+   뉴스·비슷한 회사 검색은 `REPORT_WEB_ENABLED=1`로 켠다(기본 0). 리포트당 최대 호출이 2회에서 4회로 늘어 월 한도는 호출당 상한의 4배 이상이어야 한다. 검색 호출은 요금 0.007달러와 검색 결과 토큰 4만 개를 더해 사전 검사하므로 `REPORT_MAX_CALL_MICROUSD`가 작으면 검색만 실패로 표시된다. 켜기 전에 개인정보 처리방침에 검색어(회사 이름·종목 코드) 외부 전송을 추가한다.
 6. 위 조건을 확인한 뒤에만 `REPORTS_ENABLED=1`, `REPORT_BETA_ENABLED=1`로 설정한다. `REPORT_OPERATOR_ENABLED`는 기본 0으로 둔다. 실제 사용 전 별도 테스트 환경에서 소스 조회, 비용 상한, 기기 인증, D1 동작을 검증한다. 현재 설정은 배포되지 않은 상태에서 작성되었다.
 
 ## 초대 발급 및 폐기
