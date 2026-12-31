@@ -322,7 +322,8 @@ export function createReportService({
         }
       }
       try {
-        let feedback = null
+        let feedback = null,
+          previousDraft = null
 
         for (let i = 0; i < 2; i++) {
           attempted = true
@@ -336,7 +337,8 @@ export function createReportService({
               financialSources: evidence.financialSources,
               facts: evidence.facts,
               comparison: evidence.comparison,
-              feedback
+              feedback,
+              previousDraft
             })
           } catch (error) {
             const charged = costOf(error?.usage)
@@ -373,6 +375,8 @@ export function createReportService({
           } catch (error) {
             if (i === 1 || !/^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
             feedback = error.message
+            if (['ERR_REPORT_ADVICE', 'ERR_REPORT_NUMBER'].includes(feedback))
+              previousDraft = response.draft
           }
         }
         if (!narrative) fail('ERR_REPORT_OUTPUT')

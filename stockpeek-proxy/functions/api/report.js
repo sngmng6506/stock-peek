@@ -1,9 +1,9 @@
+import { preparedReader, prepareScheduledEvidence } from '../../lib/reportPrepared.js'
 import { authenticate, readLimitedBody } from './analyze.js'
 import { createD1ReportLedger } from '../../lib/reportLedger.js'
 import { createReportService } from '../../../server/p4/reportService.js'
 import { createReportEvidenceCollector } from '../../../server/p4/reportEvidence.js'
 import { createTrialNarrator, MODEL_MAX_TOKENS } from '../../../server/p4/trialNarrator.js'
-import { createDartCorpCodeResolver } from '../../../server/p4/filingText.js'
 import {
   createOfficialCompanyLookup,
   createWebContextProvider,
@@ -30,6 +30,20 @@ const configuredNumber = (value, min, max, integer = false) => {
   if (!Number.isFinite(n) || n < min || n > max || (integer && !Number.isSafeInteger(n)))
     throw Error('ERR_REPORT_CONFIG')
   return n
+}
+
+function configuredCorporations(env) {
+  let dartCorpMap = {}
+  if (env.DART_CORP_MAP_JSON) {
+    try {
+      dartCorpMap = JSON.parse(env.DART_CORP_MAP_JSON)
+    } catch {
+      throw Error('ERR_REPORT_CONFIG')
+    }
+    if (!dartCorpMap || Array.isArray(dartCorpMap) || typeof dartCorpMap !== 'object')
+      throw Error('ERR_REPORT_CONFIG')
+  }
+  return dartCorpMap
 }
 
 function configuration(env) {
@@ -61,16 +75,7 @@ function configuration(env) {
     !/^[a-zA-Z0-9_.:-]+\/[a-zA-Z0-9_.:-]+$/.test(env.REPORT_MODEL)
   )
     throw Error('ERR_REPORT_CONFIG')
-  let dartCorpMap = {}
-  if (env.DART_CORP_MAP_JSON) {
-    try {
-      dartCorpMap = JSON.parse(env.DART_CORP_MAP_JSON)
-    } catch {
-      throw Error('ERR_REPORT_CONFIG')
-    }
-    if (!dartCorpMap || Array.isArray(dartCorpMap) || typeof dartCorpMap !== 'object')
-      throw Error('ERR_REPORT_CONFIG')
-  }
+  const dartCorpMap = configuredCorporations(env)
   return {
     webEnabled,
     reservedCalls,
@@ -306,6 +311,7 @@ export function createReportApi({
         }
       }
       const collector = collectorFactory({
+        prepared: preparedReader(env),
         cache,
         fetchJson,
         fetchImpl: official,
@@ -328,13 +334,9 @@ export function createReportApi({
             model: webModel,
             snapshot: collector.snapshot,
             lookup: createOfficialCompanyLookup({
-              fetchJson,
-              resolveDartCorpCode: createDartCorpCodeResolver({
-                fetchImpl: official,
-                fetchJson,
-                dartApiKey: env.DART_API_KEY,
-                dartCorpMap: config.dartCorpMap
-              }),
+              fetchJson: collector.registryJson || fetchJson,
+              cache,
+              resolveDartCorpCode: collector.resolveDartCorpCode,
               dartApiKey: env.DART_API_KEY,
               secUserAgent: env.SEC_USER_AGENT
             })
@@ -346,6 +348,21 @@ export function createReportApi({
       return responseError(e)
     }
   }
+}
+
+// No HTTP entry point, authentication token or paid model for preparation.
+export async function onReportSchedule(event, env, fetchImpl = fetch) {
+  const official = officialFetch(fetchImpl)
+  return prepareScheduledEvidence(event, env, (prepared) =>
+    createReportEvidenceCollector({
+      prepared,
+      fetchImpl: official,
+      fetchJson: (url, opts) => readBoundedJson(official, url, opts),
+      dartApiKey: env.DART_API_KEY,
+      dartCorpMap: configuredCorporations(env),
+      secUserAgent: env.SEC_USER_AGENT
+    })
+  )
 }
 
 const handle = createReportApi()

@@ -40,6 +40,15 @@ function safeUrl(s) {
   }
 }
 
+// DART filing dates represent midnight Seoul time. Keeping the UTC slice
+// in the reference list would display the preceding calendar day.
+export function filingDay(source) {
+  const date = source.publishedAt
+  return source.url?.startsWith('https://dart.fss.or.kr/') && Number.isFinite(Date.parse(date))
+    ? new Date(Date.parse(date) + 9 * 3600000).toISOString().slice(0, 10)
+    : date.slice(0, 10)
+}
+
 // Caller must retrieve the source text from a trusted official filing, not from model output.
 function contextOf({ sources = [], financialSources = [], facts = [], memo = '' } = {}) {
   if (
@@ -256,14 +265,23 @@ export function normalizeComparison(raw) {
   }
 }
 
+// Keep the repair detector and final validation on the same numeric rule.
+function numbersInQuote(value, quote) {
+  const allowed = new Set(numberTokens(quote).map(normNumber))
+  return numberTokens(value).every((n) => allowed.has(normNumber(n)))
+}
+
+export function needsFindingRepair(value, quote) {
+  return forbidden.test(clean(value)) || !numbersInQuote(value, quote)
+}
+
 // Findings explained by the model. A number in a finding must be in the exact
 // excerpt cited for that finding, not merely somewhere in the filing.
 function insightOf(raw, ctx, comparison) {
   if (raw == null) return null
   const cited = (value, max, evidence) => {
     const out = prose(value, max, ctx)
-    const allowed = new Set(numberTokens(evidence.quote).map(normNumber))
-    for (const n of numberTokens(out)) if (!allowed.has(normNumber(n))) fail('NUMBER')
+    if (!numbersInQuote(out, evidence.quote)) fail('NUMBER')
     return out
   }
   if (
@@ -1308,7 +1326,9 @@ function insightBody({
           '">' +
           esc(x.title) +
           '</a> ' +
-          esc(x.publishedAt.slice(0, 10)) +
+          '<bdi class="date">' +
+          esc(filingDay(x)) +
+          '</bdi>' +
           '</span>'
       )
       .join(' ') +
@@ -1902,7 +1922,7 @@ export function renderTrialReport({
         '">' +
         esc(s.title) +
         '</a> · ' +
-        esc(s.publishedAt) +
+        esc(filingDay(s)) +
         '</li>'
     )
     .join('')
@@ -2029,7 +2049,7 @@ export function renderTrialReport({
     esc(text(company, 100)) +
     '</title><style>' +
     '@page{size:A4;margin:' +
-    (n.insight ? '10mm 14mm' : '12mm 14mm 10mm') +
+    (n.insight ? '10mm 10mm' : '12mm 14mm 10mm') +
     '}*{box-sizing:border-box}' +
     'body{font:400 9.8pt/1.55 "Pretendard","Malgun Gothic","Noto Sans CJK KR",sans-serif;color:#15171c;margin:0;word-break:keep-all;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}' +
     '.top,.key{display:flex;justify-content:space-between;align-items:baseline}.top{font-size:8pt;color:#5a606b;padding-bottom:5px;border-bottom:1px solid #15171c}' +
@@ -2058,12 +2078,12 @@ export function renderTrialReport({
     '.paper{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);border-top:1px solid #15171c;padding-top:8px}.paper main{padding-inline-end:5mm}.paper aside{border-inline-start:1px solid #cfd3d9;padding-inline-start:5mm}.paper h2,.strip h2{font:900 12.5pt/1.4 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;margin:0 0 4px}' +
     '.story+.story,.rail-block+.rail-block{border-top:1px solid #15171c;margin-top:9px;padding-top:7px}.article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 5mm;margin-top:6px}.item{line-height:1.5}.item:first-child{grid-column:1/-1}.item:first-child b{font-size:10.8pt}.item+.item{border-top:1px solid #cfd3d9;padding-top:4px}.item p{margin:0 0 1px}' +
     '.rail-block.boxed{background:#f3f4f6;padding:6px 9px}.paper .fix{font-size:11pt;line-height:1.5;margin-top:4px}.rail-block.boxed+.rail-block{border-top:0}.paper .mine{border:0;padding:0}.paper .legend span{margin-inline-start:8px}.paper .memo{font-size:12.5pt;line-height:1.55;margin:2px 0}.paper .memo.long{font-size:11pt}.paper .op,.paper .verdict,.paper .why{display:block;width:auto;margin-top:2px}.paper .verdict{font-size:15pt}' +
-    '.strip{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);border-top:1px solid #15171c;margin-top:7px;padding-top:6px}.strip>div{padding-inline-end:5mm}.strip>div+div{padding-inline:5mm 0;border-inline-start:1px solid #cfd3d9}' +
-    '.finding{font-size:10.5pt;font-weight:700;line-height:1.45;margin:0}.rates{color:#5a606b;font-size:9pt;margin:1px 0}.bridge{display:block;width:100%;height:auto}.trend,.peers{font-size:8.5pt;line-height:1.4}.trend td,.trend th,.peers td,.peers th{padding:2px 0}.trend td:last-child,.peers .self td{font-weight:700}' +
+    '.strip{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);border-top:1px solid #15171c;margin-top:7px;padding-top:6px}.strip>div{padding-inline-end:5mm}.strip>div+div{padding-inline:5mm 0;border-inline-start:1px solid #cfd3d9}' +
+    '.finding{font-size:10.5pt;font-weight:700;line-height:1.45;margin:0}.rates{color:#5a606b;font-size:9pt;margin:1px 0}.bridge{display:block;width:100%;height:auto}.trend,.peers{font-size:8.5pt;line-height:1.4}.trend td,.trend th,.peers td,.peers th{padding:2px 0}.trend td:last-child,.peers .self td{font-weight:700}.peers td:not(:first-child){white-space:nowrap;padding-inline-start:5px}.peers th:last-child{white-space:nowrap}' +
     '.tag{display:inline-block;font-size:7.5pt;font-weight:400;line-height:1.5;padding:0 5px;border:1px solid #8b929e;border-radius:3px;color:#5a606b}.tag-supports{border-color:#1f4fd1;color:#1f4fd1}.tag-challenges{border-color:#b3261e;color:#b3261e}' +
     '.change{margin-top:5px;break-inside:avoid}.change:first-of-type{margin-top:0}.change p{margin:0 0 2px}.quotes{display:table;width:100%;table-layout:fixed;border-spacing:0}.quotes>div{display:table-cell;width:50%;font-size:8.8pt;line-height:1.5;padding:0 5mm 0 8px;border-inline-start:2px solid #cfd3d9}.quotes .is{border-color:#15171c;padding-inline-end:0}.quotes .was{color:#5a606b}' +
     '.breakers{margin:2px 0;padding-inline-start:16px;line-height:1.5}.breakers li{margin-top:2px}.open{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:5px;line-height:1.5}.news{margin:3px 0 0;font-size:8.8pt;line-height:1.5}.peers+.news{margin-top:5px}.terms{border-top:1px solid #15171c;margin:7px 0 0;padding-top:5px;font-size:8.8pt;line-height:1.55}.terms span{margin-inline-end:9px}' +
-    '.refs{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:4px;font-size:8pt;line-height:1.5;color:#5a606b}.refs span{margin-inline-end:6px}.refs a{text-decoration:underline}' +
+    '.refs{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:4px;font-size:8pt;line-height:1.5;color:#5a606b}.refs span{margin-inline-end:6px}.refs a{text-decoration:underline}.refs .date{white-space:nowrap}' +
     '.web{border-top:1px solid #15171c;margin-top:12px;padding-top:6px;font-size:8.8pt;line-height:1.5;break-inside:avoid}.web-columns{display:table;width:100%;table-layout:fixed}.web-columns>div{display:table-cell;vertical-align:top;width:50%}.web-columns>div+div{padding-inline-start:6mm}.web h3{font-size:10pt;margin:0 0 2px}.web-meta{font-size:8pt;color:#5a606b}' +
     // Malgun Gothic is wider than the fonts this layout was measured with.
     (n.insight ? 'html[lang=ko] body,html[lang=ja] body{letter-spacing:-.025em}' : '') +

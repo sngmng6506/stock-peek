@@ -179,3 +179,38 @@ test('narrator applies optional price and retention restrictions and records err
   assert.equal(request.provider.zdr, true)
   assert.equal(request.usage.include, true)
 })
+
+test('prompt keeps literal evidence for each source, a contrary passage and relevant paired changes within one budget', () => {
+  const rows = Array.from(
+    { length: 60 },
+    (_, i) =>
+      'Revenue and operating income increased due to higher demand and lower inventory costs in business ' +
+      i +
+      '.'
+  )
+  const risk = 'Orion demand could decline if export restrictions tighten.'
+  const sources = ['a', 'b', 'c'].map((id) => ({
+    ...source,
+    id,
+    text: [...rows, risk].join(' [...] ')
+  }))
+  const changes = rows
+    .slice(0, 13)
+    .map((after, i) => ({ id: 'w' + i, kind: 'new', before: null, after }))
+  changes.push({ id: 'w13', kind: 'changed', before: 'Orion orders are stable.', after: risk })
+  const p = buildTrialPrompt({
+    company: 'Example',
+    memo: 'Orion demand',
+    sources,
+    comparison: { changes }
+  })
+  assert.equal(p.sources.flatMap((s) => s.excerpts).length, 14)
+  for (const s of p.sources) {
+    assert.ok(s.excerpts.length >= 2)
+    assert.ok(s.excerpts.some((q) => q.text === risk))
+    for (const q of s.excerpts)
+      assert.ok(sources.find((source) => s.id === source.id).text.includes(q.text))
+  }
+  assert.equal(p.wordingChanges.length, 6)
+  assert.ok(p.wordingChanges.some((c) => c.id === 'w13'))
+})

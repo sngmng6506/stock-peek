@@ -315,3 +315,105 @@ test('failure is never reported as no filings, even after a previous date bounda
     /ERR_REPORT_SOURCE_UNAVAILABLE/
   )
 })
+
+test('a filtered DART request replaces the entire historical scan and falls back without losing facts', async () => {
+  const fixture = krFixture()
+  async function run(broken) {
+    const lists = []
+    const collector = createReportEvidenceCollector({
+      ...fixture,
+      dartApiKey: 'offline',
+      dartCorpMap: { '005930': '00126380' },
+      fetchJson: async (url, opts) => {
+        const u = new URL(url)
+        if (u.pathname.endsWith('list.json')) {
+          lists.push(u.searchParams.get('pblntf_ty'))
+          if (broken && u.searchParams.has('pblntf_ty')) throw Error('filter failed')
+        }
+        return fixture.fetchJson(url, opts)
+      }
+    })
+    const result = await collector.collect(KR, { asOf, since })
+    return { result, lists }
+  }
+  const fast = await run(false),
+    fallback = await run(true)
+  assert.deepEqual(fast.lists, ['A', null])
+  assert.ok(fallback.lists.length > fast.lists.length)
+  assert.deepEqual(fast.result, fallback.result)
+  assert.equal(fast.result.facts.length, 10)
+})
+
+test('a revised older filing invalidates preparation even with unchanged latest text', async () => {
+  const f = krFixture()
+  let slot,
+    reads = 0,
+    documents = 0
+  const args = {
+    ...f,
+    fetchImpl: async (...a) => {
+      documents++
+      return f.fetchImpl(...a)
+    },
+    dartApiKey: 'test-secret',
+    dartCorpMap: { '005930': '00126380' }
+  }
+  const collect = (prepared) =>
+    createReportEvidenceCollector({ ...args, prepared }).collect(KR, { asOf, since })
+  const accepts = () => true
+  const expected = await collect({
+    accepts,
+    write: async (key, id, ms, evidence) => {
+      slot = { key, id, ms, evidence }
+    }
+  })
+  const reader = {
+    accepts,
+    read: async (key, id) => {
+      reads++
+      return slot.key === key && slot.id === id ? slot.evidence : null
+    }
+  }
+  documents = 0
+  assert.deepEqual(await collect(reader), expected)
+  assert.equal(documents, 0)
+  f.periods[1].receipt = '20260815999999'
+  const fresh = await collect(reader)
+  assert.equal(reads, 2)
+  assert.ok(documents > 0)
+  assert.equal(fresh.comparison.previous.id, 'dart:20260815999999')
+  assert.ok(!JSON.stringify(fresh).includes('test-secret'))
+  assert.deepEqual(
+    await collect({
+      accepts,
+      read: async () => {
+        throw Error('unavailable')
+      }
+    }),
+    fresh
+  )
+})
+
+test('SEC annual PDF metadata does not block a peer quarter and PDF content is never required', async () => {
+  const fixture = usFixture(),
+    urls = []
+  const collector = createReportEvidenceCollector({
+    secUserAgent: 'Offline test@example.com',
+    fetchImpl: fixture.fetchImpl,
+    fetchJson: async (url, opts) => {
+      urls.push(url)
+      const payload = await fixture.fetchJson(url, opts)
+      const recent = payload.filings?.recent
+      if (recent) {
+        recent.accessionNumber.push('0000320193-26-999999')
+        recent.primaryDocument.push('ars.pdf')
+        recent.form.push('ARS')
+        recent.filingDate.push('2026-12-10')
+      }
+      return payload
+    }
+  })
+  assert.equal((await collector.snapshot(US, { asOf })).end, '2026-09-30')
+  assert.equal(urls.filter((s) => s.includes('/submissions/')).length, 1)
+  assert.equal(urls.filter((s) => s.includes('company_tickers')).length, 1)
+})

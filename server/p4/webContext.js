@@ -1,3 +1,4 @@
+import { reuseOfficial, publicDigest } from './publicCache.js'
 // Optional web news and similar-company context. This is reference material and
 // is never mixed into filing evidence. Only the public company name/ticker is
 // sent: no memo, holdings or activity. The model may only select search results
@@ -98,6 +99,7 @@ export function confirmedDate(value, cited) {
 export function createOfficialCompanyLookup({
   fetchJson,
   resolveDartCorpCode,
+  cache = null,
   dartApiKey,
   secUserAgent
 }) {
@@ -108,7 +110,7 @@ export function createOfficialCompanyLookup({
     headers: { 'User-Agent': secUserAgent, Accept: 'application/json' }
   })
   const industry = (v) => (/^\d{3,5}$/.test(String(v ?? '')) ? String(v).slice(0, 3) : null)
-  return async function lookup(market, symbol) {
+  async function lookup(market, symbol) {
     if (market === 'US') {
       if (!/^[A-Z][A-Z0-9.&-]{0,9}$/.test(symbol)) return null
       const list = await (tickers ||= fetchJson(SEC_TICKERS, secOptions()))
@@ -132,6 +134,18 @@ export function createOfficialCompanyLookup({
     const name = [data.stock_name, data.corp_name].find((v) => typeof v === 'string' && v.trim())
     return name ? { name: name.trim(), industry: industry(data.induty_code) } : null
   }
+  // Cache only verified registry fields, never the full company response.
+  return (market, symbol) =>
+    reuseOfficial(
+      cache,
+      ['issuer', market, symbol],
+      600,
+      () => lookup(market, symbol),
+      (v) =>
+        typeof v?.name === 'string' &&
+        v.name.trim().length > 0 &&
+        (v.industry === null || /^\d{3}$/.test(v.industry))
+    )
 }
 
 /**
@@ -152,16 +166,14 @@ export function createWebContextProvider({
 
   // Only public search arguments enter this named cache. Never cache a report,
   // API headers, holdings, user notes, or an upstream usage record.
-  async function search(args) {
+  async function search(args, market) {
     if (!cache) return fresh(args)
     const ttl = args.name === 'stock_peek_news' ? 3600 : 604800
     let key
     try {
-      const bytes = new TextEncoder().encode(JSON.stringify([model, WEB_PLUGIN, args]))
-      const digest = await crypto.subtle.digest('SHA-256', bytes)
       key =
-        'https://stock-peek.invalid/public-v1/' +
-        Array.from(new Uint8Array(digest), (x) => x.toString(16).padStart(2, '0')).join('')
+        'https://stock-peek.invalid/public-v2/' +
+        (await publicDigest([market, model, WEB_PLUGIN, args]))
       const hit = await cache.match(key)
       if (hit) {
         const { items, citations, saved } = await hit.json()
@@ -265,27 +277,33 @@ export function createWebContextProvider({
         `Write in ${language}. If nothing qualifies return an empty items array. Return only the JSON object. `
       const month = asOf.slice(0, 7)
       const [news, peers] = await Promise.all([
-        search({
-          name: 'stock_peek_news',
-          schema: NEWS_SCHEMA,
-          query: `${company} (${stock.symbol}) company news ${month}`,
-          instructions:
-            common +
-            'List up to three recent, distinct business news items about this exact company that help explain or could change its results: orders, pricing, supply, costs, customers, regulation or investment. ' +
-            (finding ? `Latest reported result: ${finding} Prefer items related to it. ` : '') +
-            'Skip share-price commentary, analyst targets and promotional items. In summary say what happened and which part of the business it affects. Attribute claims to the article. ' +
-            'publishedAt is the YYYY-MM-DD date shown in the result, or an empty string if it is not shown.'
-        }),
-        search({
-          name: 'stock_peek_peers',
-          schema: PEER_SCHEMA,
-          query: `${company} (${stock.symbol}) listed competitors similar companies same business`,
-          instructions:
-            common +
-            'List up to four companies listed in Korea or the United States whose business overlaps with this company. ' +
-            'symbol is the six-character Korean code or the US ticker. mention is the company name exactly as written in the cited result. ' +
-            'reason states the overlapping business in one sentence. This is a comparison list, not a recommendation.'
-        })
+        search(
+          {
+            name: 'stock_peek_news',
+            schema: NEWS_SCHEMA,
+            query: `${company} (${stock.symbol}) company news ${month}`,
+            instructions:
+              common +
+              'List up to three recent, distinct business news items about this exact company that help explain or could change its results: orders, pricing, supply, costs, customers, regulation or investment. ' +
+              (finding ? `Latest reported result: ${finding} Prefer items related to it. ` : '') +
+              'Skip share-price commentary, analyst targets and promotional items. In summary say what happened and which part of the business it affects. Attribute claims to the article. ' +
+              'publishedAt is the YYYY-MM-DD date shown in the result, or an empty string if it is not shown.'
+          },
+          stock.market
+        ),
+        search(
+          {
+            name: 'stock_peek_peers',
+            schema: PEER_SCHEMA,
+            query: `${company} (${stock.symbol}) listed competitors similar companies same business`,
+            instructions:
+              common +
+              'List up to four companies listed in Korea or the United States whose business overlaps with this company. ' +
+              'symbol is the six-character Korean code or the US ticker. mention is the company name exactly as written in the cited result. ' +
+              'reason states the overlapping business in one sentence. This is a comparison list, not a recommendation.'
+          },
+          stock.market
+        )
       ])
 
       const issues = []
@@ -326,10 +344,9 @@ export function createWebContextProvider({
             continue
           candidates.push({ item, cited })
         }
-        const own = await self
-        for (let i = 0; i < candidates.length; i += 2) {
+        for (let i = 0; i < candidates.length; i += 3) {
           const entries = await Promise.all(
-            candidates.slice(i, i + 2).map(async ({ item, cited }) => {
+            candidates.slice(i, i + 3).map(async ({ item, cited }) => {
               let official
               try {
                 official = await lookup(item.market, item.symbol)
@@ -338,6 +355,7 @@ export function createWebContextProvider({
                 return null
               }
               if (!official) return null
+              const own = await self
               return {
                 market: item.market,
                 symbol: item.symbol,

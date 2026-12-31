@@ -1,10 +1,16 @@
+import { preparedReader } from '../stockpeek-proxy/lib/reportPrepared.js'
+import { demoFetch } from '../scripts/report-demo.mjs'
 // Offline integration tests: no production credentials, external requests, or billing.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { createD1ReportLedger, sha256 } from '../stockpeek-proxy/lib/reportLedger.js'
-import { createReportApi, cappedModelFetch } from '../stockpeek-proxy/functions/api/report.js'
+import {
+  onReportSchedule,
+  createReportApi,
+  cappedModelFetch
+} from '../stockpeek-proxy/functions/api/report.js'
 import worker from '../stockpeek-proxy/src/worker.js'
 import { countPdfPages } from '../src/shared/trialPdf.js'
 import { createTrialRunner } from '../src/main/trialRun.js'
@@ -910,4 +916,168 @@ test('desktop retry after a lost response reuses the request and does not regene
   assert.equal(used.length, 2)
   assert.ok(notifications.some((n) => n.running))
   assert.equal(runner.acknowledge().unread, false)
+})
+
+test(
+  'scheduled preparation never calls a model, expires and skips revoked or unconfigured stock slots',
+  { skip: !DatabaseSync },
+  async () => {
+    const { db, adapter } = d1Fixture()
+    try {
+      db.exec(
+        readFileSync(
+          new URL('../stockpeek-proxy/migrations/0004_report_public_evidence.sql', import.meta.url),
+          'utf8'
+        )
+      )
+      const env = {
+        ANALYSIS_DB: adapter,
+        REPORTS_ENABLED: '1',
+        REPORT_WARM_STOCKS: 'US:TEST',
+        SEC_USER_AGENT: 'Example test@example.com'
+      }
+      const event = { scheduledTime: Date.parse(at), cron: '*/10 * * * *' }
+      const urls = []
+      const fetcher = async (url, opts) => {
+        urls.push(url)
+        assert.ok(!url.includes('openrouter'))
+        return demoFetch(url, opts)
+      }
+      for (const override of [
+        { REPORT_WARM_STOCKS: '' },
+        { REPORT_WARM_STOCKS: 'KR:005930,not-a-stock' },
+        { REPORTS_ENABLED: '0' },
+        { REPORT_PUBLIC_CACHE: '0' }
+      ]) {
+        await onReportSchedule(event, { ...env, ...override }, fetcher)
+      }
+      await onReportSchedule({ ...event, cron: '* * * * *' }, env, fetcher)
+      assert.equal(urls.length, 0)
+      await onReportSchedule(event, env, fetcher)
+      const row = db.prepare('SELECT * FROM report_public_evidence').get()
+      assert.equal(row.stock_key, stock.key)
+      assert.doesNotMatch(row.evidence, /memo|narrative|webContext|requestId|deviceToken/)
+      const reader = preparedReader(env)
+      assert.equal(reader.accepts(stock.key, 'en'), false)
+      assert.equal(await reader.read('US:OTHER', row.fingerprint, event.scheduledTime), null)
+      assert.equal(await reader.read(stock.key, row.fingerprint, event.scheduledTime - 1), null)
+      assert.equal(
+        await reader.read(stock.key, row.fingerprint, event.scheduledTime + 3600000),
+        null
+      )
+      assert.equal(
+        (await reader.read(stock.key, row.fingerprint, event.scheduledTime)).coverage.status,
+        'ok'
+      )
+      const collect = () =>
+        createReportEvidenceCollector({
+          prepared: reader,
+          fetchImpl: fetcher,
+          fetchJson: async (url, opts) => (await fetcher(url, opts)).json(),
+          secUserAgent: env.SEC_USER_AGENT
+        }).collect(stock, {
+          asOf: at,
+          since: new Date(event.scheduledTime - 90 * 86400000).toISOString(),
+          locale: 'ko'
+        })
+      urls.length = 0
+      assert.deepEqual(await collect(), JSON.parse(row.evidence))
+      assert.ok(urls.some((u) => u.includes('submissions')))
+      assert.ok(!urls.some((u) => u.includes('Archives') || u.includes('companyfacts')))
+      urls.length = 0
+      await onReportSchedule(
+        { ...event, scheduledTime: event.scheduledTime + 600000 },
+        env,
+        fetcher
+      )
+      assert.ok(urls.some((u) => u.includes('submissions')))
+      assert.ok(!urls.some((u) => u.includes('Archives') || u.includes('companyfacts')))
+      assert.equal(
+        db.prepare('SELECT collected_ms FROM report_public_evidence').get().collected_ms,
+        event.scheduledTime
+      )
+      db.exec('DROP TABLE report_public_evidence')
+      assert.equal((await collect()).coverage.status, 'ok')
+      assert.ok(urls.some((u) => u.includes('Archives')))
+    } finally {
+      db.close()
+    }
+  }
+)
+
+test('one targeted repair keeps the evidence and verdict, settles both calls and rejects a second bad number', async () => {
+  const { collector } = secFixture()
+  for (const invalid of [false, true]) {
+    const calls = []
+    let finished
+    const narrate = createTrialNarrator({
+      apiKey: 'test',
+      model: 'test/model',
+      fetchImpl: async (_url, init) => {
+        const body = JSON.parse(init.body)
+        calls.push(body)
+        const send = (reply) =>
+          Response.json({
+            usage: { cost: 0.000025 },
+            choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(reply) } }]
+          })
+        if (calls.length > 1)
+          return send({
+            r0: invalid ? 'Costs were 9999.' : 'Revenue was reported.',
+            verdict: 'reset',
+            title: 'Different title'
+          })
+        const s = JSON.parse(body.messages.at(-1).content).sources[0]
+        const q = { sourceId: s.id, quoteId: s.excerpts[0].id }
+        return send({
+          title: 'Revenue',
+          summary: 'Revenue was reported.',
+          view: {
+            verdict: 'maintain',
+            memoMarks: [],
+            comment: 'Revenue was reported.',
+            revision: '',
+            unverified: ''
+          },
+          insight: {
+            drivers: [
+              { headline: 'Revenue', body: 'Revenue rose 9999%.', stance: 'supports', evidence: q }
+            ],
+            wording: [],
+            breakers: []
+          },
+          citations: { title: q, summary: q, comment: q, revision: null, unverified: null }
+        })
+      }
+    })
+    const generate = createReportService({
+      collector,
+      narrate,
+      now: () => new Date(at),
+      ledger: {
+        maxCallMicroUsd: 100,
+        claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+        finish: async (_s, _i, _h, r) => {
+          finished = r
+        }
+      }
+    })
+    const result = generate('subject', buildTrialBody(wire()))
+    if (invalid) await assert.rejects(result, /ERR_REPORT_GENERATION/)
+    else {
+      const r = await result
+      assert.equal(r.narrative.title, 'Revenue')
+      assert.equal(r.narrative.view.verdict, 'maintain')
+      assert.equal(r.narrative.insight.drivers[0].body, 'Revenue was reported.')
+      assert.equal(r.narrative.insight.drivers[0].evidence.sourceId, source.id)
+    }
+    assert.equal(calls.length, 2)
+    assert.equal(calls[1].response_format.json_schema.name, 'stock_peek_repair')
+    const repair = JSON.parse(calls[1].messages.at(-1).content)
+    assert.deepEqual(Object.keys(repair).sort(), ['fields', 'locale'])
+    assert.equal(repair.fields.length, 1)
+    assert.equal(repair.fields[0].field, 'body')
+    assert.equal(finished.costMicroUsd, 50)
+    assert.equal(finished.state, invalid ? 'failed' : 'done')
+  }
 })

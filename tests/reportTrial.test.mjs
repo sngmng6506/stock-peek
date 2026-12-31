@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  filingDay,
   validateTrialNarrative,
   renderTrialReport,
   compareFactValues,
@@ -412,4 +413,13 @@ test('financial-only sources and every derived input are linked, not narrative e
       }),
     /SOURCE/
   )
+})
+
+test('source dates retain the DART filing day without changing SEC dates', () => {
+  const publishedAt = '2026-12-30T15:00:00.000Z'
+  assert.equal(
+    filingDay({ url: 'https://dart.fss.or.kr/dsaf001/main.do', publishedAt }),
+    '2026-12-31'
+  )
+  assert.equal(filingDay({ url: 'https://www.sec.gov/Archives/', publishedAt }), '2026-12-30')
 })

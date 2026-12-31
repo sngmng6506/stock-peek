@@ -1,3 +1,4 @@
+import { reuseOfficial } from './publicCache.js'
 // Fetch only the official document identified by a validated filing record.
 // Extracted text is normalized for quotation matching; HTML/XML markup is never rendered.
 
@@ -534,7 +535,50 @@ export function createFilingTextProvider({ fetchImpl, dartApiKey, secUserAgent }
 // request-bound I/O promise (which cannot safely cross Worker requests).
 // One isolate-wide public cache: callers may wrap fetch in a new function per request.
 let corpCache = null
-export function createDartCorpCodeResolver({ fetchImpl, fetchJson, dartApiKey, dartCorpMap = {} }) {
+export function createDartCorpCodeResolver({
+  fetchImpl,
+  fetchJson,
+  dartApiKey,
+  dartCorpMap = {},
+  cache = null
+}) {
+  // Share a download only within this request. Across isolates, keep just
+  // verified issuer pairs, with the original expiration carried through.
+  let loading
+  const loadCodes = async () => {
+    const data = await reuseOfficial(
+      cache,
+      ['dart-corporations'],
+      86400,
+      async () => {
+        const u = new URL('https://opendart.fss.or.kr/api/corpCode.xml')
+        u.searchParams.set('crtfc_key', dartApiKey)
+        const response = await fetchImpl(u.href, {
+          redirect: 'error',
+          signal: AbortSignal.timeout(20000)
+        })
+        const map = await extractDartCorpCodesAsync(await readLimited(response))
+        return { entries: [...map], expires: Date.now() + 86400000 }
+      },
+      (d) =>
+        Number.isSafeInteger(d?.expires) &&
+        d.expires > Date.now() &&
+        d.expires <= Date.now() + 86400000 &&
+        Array.isArray(d.entries) &&
+        d.entries.length > 0 &&
+        d.entries.length <= 200000 &&
+        d.entries.every(
+          (pair) =>
+            Array.isArray(pair) &&
+            pair.length === 2 &&
+            /^[0-9A-Z]{6}$/.test(pair[0]) &&
+            /^\d{8}$/.test(pair[1])
+        ) &&
+        new Set(d.entries.map((row) => row[0])).size === d.entries.length
+    )
+    corpCache = { codes: new Map(data.entries), expires: data.expires }
+    return corpCache.codes
+  }
   return async function resolveDartCorpCode(symbol) {
     if (
       typeof symbol !== 'string' ||
@@ -568,15 +612,10 @@ export function createDartCorpCodeResolver({ fetchImpl, fetchJson, dartApiKey, d
     }
     let codes = corpCache && corpCache.expires > Date.now() ? corpCache.codes : null
     if (!codes) {
-      const u = new URL('https://opendart.fss.or.kr/api/corpCode.xml')
-      u.searchParams.set('crtfc_key', dartApiKey)
       try {
-        const response = await fetchImpl(u.href, {
-          redirect: 'error',
-          signal: AbortSignal.timeout(20000)
-        })
-        codes = await extractDartCorpCodesAsync(await readLimited(response))
-        corpCache = { codes, expires: Date.now() + 24 * 60 * 60 * 1000 }
+        codes = await (loading ||= loadCodes().finally(() => {
+          loading = null
+        }))
       } catch {
         return fail()
       }

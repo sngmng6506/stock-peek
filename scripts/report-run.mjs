@@ -15,7 +15,6 @@ import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
 import { createReportService } from '../server/p4/reportService.js'
 import { createTrialNarrator, MODEL_REASONING, schemaFor } from '../server/p4/trialNarrator.js'
 import { streamCompletion } from '../server/p4/modelStream.js'
-import { createDartCorpCodeResolver } from '../server/p4/filingText.js'
 import {
   createOfficialCompanyLookup,
   createWebContextProvider,
@@ -70,6 +69,7 @@ export function parseArgs(argv) {
 const OFFICIAL = ['data.sec.gov', 'www.sec.gov', 'opendart.fss.or.kr', 'dart.fss.or.kr']
 const STEPS = {
   stock_peek_trial: '리포트',
+  stock_peek_repair: '문장 교정',
   stock_peek_news: '뉴스',
   stock_peek_peers: '비슷한 회사'
 }
@@ -366,12 +366,9 @@ export async function generateReport({
         model: config.webModel || config.model,
         snapshot: collector.snapshot,
         lookup: createOfficialCompanyLookup({
-          fetchJson,
-          resolveDartCorpCode: createDartCorpCodeResolver({
-            fetchImpl: official,
-            fetchJson,
-            dartApiKey: config.dart
-          }),
+          fetchJson: collector.registryJson || fetchJson,
+          cache: config.publicCache,
+          resolveDartCorpCode: collector.resolveDartCorpCode,
           dartApiKey: config.dart,
           secUserAgent: config.agent
         })
