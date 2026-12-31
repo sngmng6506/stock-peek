@@ -142,3 +142,12 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 | `app:install-update`       | send            | —                                  | Windows 설치·재실행, Mac 다운로드 페이지                              |
 | `shell:open-external`      | send            | `http(s)://`·`mailto:` URL만       | 기본 브라우저·메일                                                    |
 | `app:quit`                 | send            | —                                  | 종료                                                                  |
+
+## 관점 메모와 파일 옮기기
+
+| 채널            | 종류   | 입력                           | 반환                                             | 오류·설명                                                                                                 |
+| --------------- | ------ | ------------------------------ | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `views:get`     | invoke | `{ market, symbol }`           | `[{id, text, reason, date, editedAt}]` 오래된 순 | `ERR_VIEW_STORE`. `date`는 직접 입력한 날짜이며 `null`이면 `editedAt`의 현지 날짜를 씀                    |
+| `views:save`    | invoke | `{ market, symbol, versions }` | 저장된 버전 목록                                 | `ERR_NOT_FOUND`, `ERR_VIEW_TEXT`, `ERR_VIEW_DATE`, `ERR_VIEW_LIMIT`. 지난 버전은 날짜만 반영              |
+| `backup:export` | invoke | —                              | `{status:'saved'\|'cancelled'}`                  | `ERR_BACKUP_SAVE`. 보유정보와 메모가 암호화 없이 들어감                                                   |
+| `backup:import` | invoke | —                              | `{status:'imported'\|'cancelled', count?}`       | `ERR_BACKUP_FILE`. 전체 검증 후 확인을 받고 합침. 종목은 지우지 않고, 겹치는 수량·평단가는 파일 값을 사용 |

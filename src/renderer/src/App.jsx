@@ -25,6 +25,7 @@ import WelcomeModal from './components/WelcomeModal'
 import HoldingEditModal from './components/HoldingEditModal'
 import PriceAlertModal from './components/PriceAlertModal'
 import AiAnalysisModal from './components/AiAnalysisModal'
+import { displayName } from './lib/format'
 import UpdateNotice from './components/UpdateNotice'
 import { useI18n } from './i18n'
 import { marketOrder } from '../../shared/markets.js'
@@ -189,22 +190,35 @@ function App() {
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(inner)
+    // A modal at its height limit keeps its box size, so watch its contents too.
+    const mo = new MutationObserver(measure)
     if (noticeRef.current) ro.observe(noticeRef.current)
     const modal = panel.querySelector('.modal')
     if (modal) {
       ro.observe(modal)
+      mo.observe(modal, { childList: true, subtree: true })
       modal.querySelectorAll('.settings-section').forEach((section) => ro.observe(section))
     }
-    return () => ro.disconnect()
+    return () => {
+      ro.disconnect()
+      mo.disconnect()
+    }
   }, [showAdd, showSettings, showWelcome, editingHolding, alertStock, showAi])
 
   const handleAdd = async (market, symbol, holding) => {
     await window.api.addStock(market, symbol, holding)
   }
 
-  const handleRemove = useCallback(async (stock) => {
-    await window.api.removeStock(stock.market, stock.symbol)
-  }, [])
+  const handleRemove = useCallback(
+    async (stock) => {
+      // Notes cannot be brought back, so ask only when there are any.
+      const notes = await window.api.getViews(stock.market, stock.symbol).catch(() => [])
+      if (notes.length && !window.confirm(t('view.removeConfirm', { v: displayName(stock, lang) })))
+        return
+      await window.api.removeStock(stock.market, stock.symbol)
+    },
+    [t, lang]
+  )
 
   const handleEditHolding = useCallback((stock) => setEditingHolding(stock), [])
   const handleAlert = useCallback((stock) => setAlertStock(stock), [])

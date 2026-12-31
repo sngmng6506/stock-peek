@@ -44,6 +44,9 @@ src/main/watchlistRepository.js   관심 목록·보유정보 변경 이벤트 �
 tests/activityHistory.test.mjs    활동 이력·baseline·이상/중복 기록 테스트
 src/shared/thesisModel.js     투자 관점 순수 계약
 src/shared/personalizedPreview.js   로컬 AI 분석 요청 v2 미리보기
+src/shared/viewNotes.js       종목별 관점 메모 버전(v1, v2…) 순수 로직
+src/shared/backup.js          다른 PC로 옮기는 파일 형식·검증 (관심 종목·보유정보·관점 메모)
+src/main/viewStore.js         관점 메모 로컬 저장 어댑터
 src/main/thesisStore.js      투자 관점 로컬 저장 어댑터
 src/shared/reportClient.js    P5 분석 API 클라이언트·응답 재검증 (운영자 환경변수 토큰 전용)
 src/shared/reportArchive.js   생성 리포트 로컬 스냅샷 보관 순수 로직

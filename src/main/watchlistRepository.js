@@ -200,6 +200,25 @@ export function createWatchlistRepository({
     return commit(next, { type: 'holding_edited', details: { stock: target, before, after } })
   }
 
+  // Import from another PC: adds missing stocks at the end; values in the file replace mine,
+  // values the file leaves out stay. Nothing is removed.
+  function mergeItems(incoming) {
+    const next = getItems().map((item) => ({ ...item }))
+    for (const raw of incoming) {
+      const target = normalize(raw.market, raw.symbol)
+      validate(target)
+      const fields = holdingFields(raw)
+      const own = next.find((i) => i.market === target.market && i.symbol === target.symbol)
+      if (own) Object.assign(own, fields)
+      else next.push({ ...target, ...fields })
+    }
+    if (same(getItems(), next)) return next
+    return commit(next, {
+      type: 'watchlist_replaced',
+      details: { stock: null, before: getItems().map(itemSnapshot), after: next.map(itemSnapshot) }
+    })
+  }
+
   function removeItem(market, symbol) {
     const target = normalize(market, symbol)
     const list = getItems()
@@ -256,6 +275,7 @@ export function createWatchlistRepository({
     addItem,
     setItems,
     updateHolding,
+    mergeItems,
     removeItem,
     reorderWatchlist,
     getActivitySummary,

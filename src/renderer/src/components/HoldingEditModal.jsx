@@ -1,7 +1,8 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
 import { currencySymbol, displayName, examplePrice } from '../lib/format'
 import { errorText } from '../lib/errors'
+import ViewNotes from './ViewNotes'
 
 function HoldingEditModal({ stock, onClose, onSave }) {
   const { t, lang } = useI18n()
@@ -11,19 +12,38 @@ function HoldingEditModal({ stock, onClose, onSave }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
 
-  const save = async () => {
-    if (busy) return
-    if (holdingForm.current?.querySelector('input:invalid')) {
-      setError(t('error.ERR_INVALID_HOLDING'))
-      return
+  // null until the saved notes are read, so a failed read can never overwrite them.
+  const [savedViews, setSavedViews] = useState(null)
+  const [views, setViews] = useState([])
+
+  useEffect(() => {
+    let active = true
+    window.api
+      .getViews(stock.market, stock.symbol)
+      .then((list) => {
+        if (!active) return
+        setSavedViews(list)
+        setViews(list)
+      })
+      .catch((err) => active && setError(errorText(err, t)))
+    return () => {
+      active = false
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stock.market, stock.symbol])
+
+  const submit = async (holding) => {
+    if (busy) return
     setBusy(true)
     setError(null)
     try {
-      await onSave({
-        quantity: quantity,
-        avgPrice: avgPrice
-      })
+      if (savedViews) {
+        const list = await window.api.saveViews(stock.market, stock.symbol, views)
+        // Keep the new ids: a retry after a failed holding save must not add versions twice.
+        setSavedViews(list)
+        setViews(list)
+      }
+      await onSave(holding)
       onClose()
     } catch (err) {
       setError(errorText(err, t))
@@ -31,18 +51,16 @@ function HoldingEditModal({ stock, onClose, onSave }) {
     }
   }
 
-  const clearAll = async () => {
-    if (busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await onSave({ quantity: undefined, avgPrice: undefined })
-      onClose()
-    } catch (err) {
-      setError(errorText(err, t))
-      setBusy(false)
+  const save = () => {
+    if (holdingForm.current?.querySelector('input:invalid')) {
+      setError(t('error.ERR_INVALID_HOLDING'))
+      return
     }
+    return submit({ quantity, avgPrice })
   }
+
+  // Clears the numbers only; the memo stays.
+  const clearHolding = () => submit({ quantity: undefined, avgPrice: undefined })
 
   return (
     <div className="modal-backdrop" onMouseDown={onClose}>
@@ -86,10 +104,12 @@ function HoldingEditModal({ stock, onClose, onSave }) {
           </label>
         </div>
 
+        {savedViews && <ViewNotes versions={views} saved={savedViews} onChange={setViews} />}
+
         {error && <div className="modal-err">{error}</div>}
 
         <div className="modal-actions">
-          <button type="button" onClick={clearAll} disabled={busy}>
+          <button type="button" onClick={clearHolding} disabled={busy}>
             {t('holding.clear')}
           </button>
           <button type="button" onClick={onClose} disabled={busy}>

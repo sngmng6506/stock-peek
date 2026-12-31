@@ -33,6 +33,11 @@ const api = {
       symbol,
       ...(holding || {})
     }),
+  getViews: (market, symbol) => ipcRenderer.invoke('views:get', { market, symbol }),
+  saveViews: (market, symbol, versions) =>
+    ipcRenderer.invoke('views:save', { market, symbol, versions }),
+  exportBackup: () => ipcRenderer.invoke('backup:export'),
+  importBackup: () => ipcRenderer.invoke('backup:import'),
   searchStocks: (market, keyword) => ipcRenderer.invoke('search:stocks', { market, keyword }),
   removeStock: (market, symbol) => ipcRenderer.invoke('watchlist:remove', { market, symbol }),
   reorderStocks: (items) => ipcRenderer.invoke('watchlist:reorder', items),

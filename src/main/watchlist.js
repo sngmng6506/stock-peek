@@ -18,6 +18,7 @@ export const getItems = repo.getItems
 export const addItem = repo.addItem
 export const setItems = repo.setItems
 export const updateHolding = repo.updateHolding
+export const mergeItems = repo.mergeItems
 export const removeItem = repo.removeItem
 export const reorderWatchlist = repo.reorderWatchlist
 export const getActivitySummary = repo.getActivitySummary

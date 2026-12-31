@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useI18n } from '../i18n'
+import { errorText } from '../lib/errors'
 import { LANGUAGES } from '../../../shared/languages.js'
 
 const CONTACT_EMAIL = 'sngmng6506@gmail.com'
@@ -19,6 +20,8 @@ function SettingsModal({ onClose }) {
   const [activity, setActivity] = useState(null)
   const [activityBusy, setActivityBusy] = useState(false)
   const [activityNotice, setActivityNotice] = useState('')
+  const [backupBusy, setBackupBusy] = useState(false)
+  const [backupNotice, setBackupNotice] = useState('')
 
   useEffect(() => {
     window.api
@@ -131,6 +134,24 @@ function SettingsModal({ onClose }) {
       setActivityBusy(false)
     }
   }
+
+  const moveData = (action, done) => async () => {
+    if (backupBusy) return
+    setBackupBusy(true)
+    setBackupNotice('')
+    try {
+      const result = await action()
+      if (result?.status !== 'cancelled') setBackupNotice(done(result))
+    } catch (err) {
+      setBackupNotice(errorText(err, t))
+    } finally {
+      setBackupBusy(false)
+    }
+  }
+  const exportBackup = moveData(window.api.exportBackup, () => t('backup.exported'))
+  const importBackup = moveData(window.api.importBackup, ({ count }) =>
+    t('backup.imported', { v: count })
+  )
 
   const openExternal = (url) => () => window.api.openExternal(url)
 
@@ -262,6 +283,33 @@ function SettingsModal({ onClose }) {
             {notice && (
               <p className="settings-status" role="status">
                 {notice}
+              </p>
+            )}
+          </section>
+          <section className="settings-section" aria-labelledby="settings-backup">
+            <h3 id="settings-backup">{t('backup.title')}</h3>
+            <p className="settings-status">{t('backup.hint')}</p>
+            <button
+              type="button"
+              className="setting-row setting-action"
+              disabled={backupBusy}
+              onClick={exportBackup}
+            >
+              <span>{t('backup.export')}</span>
+              <span aria-hidden="true">↓</span>
+            </button>
+            <button
+              type="button"
+              className="setting-row setting-action"
+              disabled={backupBusy}
+              onClick={importBackup}
+            >
+              <span>{t('backup.import')}</span>
+              <span aria-hidden="true">↑</span>
+            </button>
+            {backupNotice && (
+              <p className="settings-status" role="status">
+                {backupNotice}
               </p>
             )}
           </section>
