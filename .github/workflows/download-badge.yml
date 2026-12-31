@@ -4,11 +4,12 @@ name: Download badge
 # 배지는 설치 파일(.exe·.dmg)만 합산 — latest.yml 등은 앱이 업데이트 확인 때 받아가서 부풀려짐.
 # usage.csv는 관측 간 ping 다운로드 증가분과 실제 관측 시각을 기록 (scripts/download_stats.py).
 # stats-state.json은 자산별 마지막 수와 누적 합계를 보존해 오래된 파일 삭제에도 수치가 감소하지 않게 함.
-# date는 관측 종료일(UTC)이며, 정확한 집계 구간은 period_start_utc~period_end_utc.
+# usage-segments.csv(날짜·신호별), usage-weekly.csv, usage-monthly.csv는 주·월 신호 집계.
+# date는 집계한 한국 날짜이며(2026-12-30까지는 관측 종료일 UTC), 정확한 집계 구간은 period_start_utc~period_end_utc.
 # badges 브랜치만 바뀌므로 main 기록·릴리즈·웹사이트 배포에 영향 없음.
 on:
   schedule:
-    - cron: '17 0 * * *'
+    - cron: '17 15 * * *' # 한국 00:17. 실제 실행은 몇 시간 늦어질 수 있음
   workflow_dispatch:
 
 permissions:
@@ -54,7 +55,7 @@ jobs:
           cd badges
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add downloads.json usage.csv stats-state.json
+          git add downloads.json usage.csv usage-segments.csv usage-weekly.csv usage-monthly.csv stats-state.json
           git diff --cached --quiet && exit 0
           git commit -qm "stats: $(date -u +%F)"
           git push -q origin HEAD:badges

@@ -11,18 +11,18 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 
 ## 종목 객체 (`Stock`)
 
-| 필드                             | 형식     | 설명                                                              |
-| -------------------------------- | -------- | ----------------------------------------------------------------- |
-| `market`, `symbol`               | string   | 종목 키                                                           |
-| `name`, `localName`, `localLang` | string   | 표시 이름. 현지어 이름이 있으면 `localName`                       |
-| `currency`                       | string   | ISO 통화 코드                                                     |
-| `price`, `change`, `changeRatio` | number   | 현재가, 전일 대비, 등락률(%)                                      |
-| `isUp`                           | boolean  | `change >= 0`                                                     |
-| `prices`                         | number[] | 3개월 일봉 종가 (차트, 10분 캐시)                                 |
+| 필드                             | 형식     | 설명                                                                   |
+| -------------------------------- | -------- | ---------------------------------------------------------------------- |
+| `market`, `symbol`               | string   | 종목 키                                                                |
+| `name`, `localName`, `localLang` | string   | 표시 이름. 현지어 이름이 있으면 `localName`                            |
+| `currency`                       | string   | ISO 통화 코드                                                          |
+| `price`, `change`, `changeRatio` | number   | 현재가, 전일 대비, 등락률(%)                                           |
+| `isUp`                           | boolean  | `change >= 0`                                                          |
+| `prices`                         | number[] | 3개월 일봉 종가 (차트, 10분 캐시)                                      |
 | `marketAt`                       | string?  | 공급자가 알려주는 가격의 마지막 거래 시각 (ISO 8601); 없으면 알림 차단 |
-| `quantity`, `avgPrice`           | number?  | 사용자 입력 보유 정보. 시세보다 우선                              |
-| `stale`                          | boolean? | 갱신 실패, 마지막 정상 시세 표시 중                               |
-| `error`, `errorCode`             | string?  | 한 번도 시세를 받지 못한 경우만. 화면은 `errorCode`만 번역해 표시 |
+| `quantity`, `avgPrice`           | number?  | 사용자 입력 보유 정보. 시세보다 우선                                   |
+| `stale`                          | boolean? | 갱신 실패, 마지막 정상 시세 표시 중                                    |
+| `error`, `errorCode`             | string?  | 한 번도 시세를 받지 못한 경우만. 화면은 `errorCode`만 번역해 표시      |
 
 ## 시세
 
@@ -34,11 +34,11 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 
 ## 가격 알림 (P2)
 
-| 채널 | 입력 | 출력 | 설명 |
-|---|---|---|---|
-| `alerts:list` | — | `Alert[]` | 로컬에 저장된 가격 알림 |
-| `alerts:create` | `{market,symbol,direction:'above'|'below',target:number}` | `Alert` | 1회 조건 생성 |
-| `alerts:remove` | `id:string` | `Alert[]` | 조건 삭제 |
+| 채널            | 입력                              | 출력                    | 설명                    |
+| --------------- | --------------------------------- | ----------------------- | ----------------------- | ------------- |
+| `alerts:list`   | —                                 | `Alert[]`               | 로컬에 저장된 가격 알림 |
+| `alerts:create` | `{market,symbol,direction:'above' | 'below',target:number}` | `Alert`                 | 1회 조건 생성 |
+| `alerts:remove` | `id:string`                       | `Alert[]`               | 조건 삭제               |
 
 - `Alert.status`: `waiting` 또는 `triggered` (완료 조건은 자동 재알림하지 않음).
 - 가격 알림은 처음 유효한 거래 시세를 기준 상태로 저장하고, 이후 목표와 반대편→목표편 **실제 교차**가 관측되어야 발송한다.
@@ -62,17 +62,17 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 
 ## AI 분석·리포트 (P3 미리보기 + P5 운영자 베타)
 
-| 채널 | 입력 | 출력 | 설명 |
-|---|---|---|---|
-| `ai:get-context` | — | `{stocks:[{market,symbol}], thesis, analysis:{available,markets}}` | 현재 관심 목록, 로컬 투자 관점, 리포트 생성 가능 여부(`available`)와 지원 시장(`US`,`KR`) |
-| `ai:get-thesis` | — | `{schemaVersion,text,horizon,focus,updatedAt}` | 선택적 자유 입력 투자 관점 |
-| `ai:save-thesis` | `{text,horizon,focus}` | 저장한 투자 관점 | 길이·선택값 검증, 원본은 로컬 저장 |
-| `ai:preview` | `{selectedKeys,includeHoldings,includeHistory,includeThesis,thesisDraft?,lookbackDays?}` | `{status:'preview_only',request,scope}` | **네트워크 요청 없음, 크레딧 미사용, PDF 미생성** |
-| `ai:create-report` | `ai:preview`와 같은 옵션 | `{id, reports: ReportSummary[]}` | main이 로컬 저장소에서 요청을 **다시 만들어** 분석 API로 전송. 응답을 재검증한 뒤 로컬 보관 |
-| `ai:list-reports` | — | `ReportSummary[]` | 최신순 `{id,createdAt,asOf,stocks,noNewEvents,summary}` |
-| `ai:open-report` | `id` | — | 별도 창에 리포트 표시 (JavaScript 꺼짐, 링크는 기본 브라우저) |
-| `ai:save-pdf` | `id` | `{status:'saved'\|'cancelled'}` | 저장된 스냅샷을 A4 PDF로 출력(내용에 따라 여러 장). **서버 호출·차감 없음**, 반복 저장 가능 |
-| `ai:delete-report` | `id` | `ReportSummary[]` | 이 PC의 리포트 스냅샷만 삭제 |
+| 채널               | 입력                                                                                     | 출력                                                               | 설명                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `ai:get-context`   | —                                                                                        | `{stocks:[{market,symbol}], thesis, analysis:{available,markets}}` | 현재 관심 목록, 로컬 투자 관점, 리포트 생성 가능 여부(`available`)와 지원 시장(`US`,`KR`)   |
+| `ai:get-thesis`    | —                                                                                        | `{schemaVersion,text,horizon,focus,updatedAt}`                     | 선택적 자유 입력 투자 관점                                                                  |
+| `ai:save-thesis`   | `{text,horizon,focus}`                                                                   | 저장한 투자 관점                                                   | 길이·선택값 검증, 원본은 로컬 저장                                                          |
+| `ai:preview`       | `{selectedKeys,includeHoldings,includeHistory,includeThesis,thesisDraft?,lookbackDays?}` | `{status:'preview_only',request,scope}`                            | **네트워크 요청 없음, 크레딧 미사용, PDF 미생성**                                           |
+| `ai:create-report` | `ai:preview`와 같은 옵션                                                                 | `{id, reports: ReportSummary[]}`                                   | main이 로컬 저장소에서 요청을 **다시 만들어** 분석 API로 전송. 응답을 재검증한 뒤 로컬 보관 |
+| `ai:list-reports`  | —                                                                                        | `ReportSummary[]`                                                  | 최신순 `{id,createdAt,asOf,stocks,noNewEvents,summary}`                                     |
+| `ai:open-report`   | `id`                                                                                     | —                                                                  | 별도 창에 리포트 표시 (JavaScript 꺼짐, 링크는 기본 브라우저)                               |
+| `ai:save-pdf`      | `id`                                                                                     | `{status:'saved'\|'cancelled'}`                                    | 저장된 스냅샷을 A4 PDF로 출력(내용에 따라 여러 장). **서버 호출·차감 없음**, 반복 저장 가능 |
+| `ai:delete-report` | `id`                                                                                     | `ReportSummary[]`                                                  | 이 PC의 리포트 스냅샷만 삭제                                                                |
 
 - 요청 스키마 `schemaVersion:2`; 최대 5종목, 최근 활동 기간 기본 90일(1–365일), 최대 100건.
 - 보유 수량·평단가, 활동 이력, 투자 관점은 **기본 제외**. 각각 사용자 선택이 있는 경우만 미리보기와 요청에 포함.
@@ -89,11 +89,11 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 
 현재 관심 목록과 변경 로그는 같은 `watchlist` electron-store 파일에 한 번의 whole-store write로 저장한다. 기존 설치의 첫 실행 시 현재 목록을 `baseline_imported`로 보존하며 과거 매수·매도를 추정하지 않는다.
 
-| 채널 | 방식 | 입력 | 출력 | 특징 |
-|---|---|---|---|---|
-| `activity:get-summary` | invoke | — | `{schemaVersion, startedAt, count, recent[]}` | 최근 변경 5건, baseline 제외 |
-| `activity:export` | invoke | — | `{status:'saved'\|'cancelled'}` | OS 파일 저장 대화상자에서 JSON 파일 생성. 민감한 보유 정보 포함 가능 |
-| `activity:clear` | invoke | — | `{schemaVersion, startedAt, count:0, recent:[]}` | 이력만 초기화, 현재 종목/보유 정보 유지. UI의 삭제 확인 필수 |
+| 채널                   | 방식   | 입력 | 출력                                             | 특징                                                                 |
+| ---------------------- | ------ | ---- | ------------------------------------------------ | -------------------------------------------------------------------- |
+| `activity:get-summary` | invoke | —    | `{schemaVersion, startedAt, count, recent[]}`    | 최근 변경 5건, baseline 제외                                         |
+| `activity:export`      | invoke | —    | `{status:'saved'\|'cancelled'}`                  | OS 파일 저장 대화상자에서 JSON 파일 생성. 민감한 보유 정보 포함 가능 |
+| `activity:clear`       | invoke | —    | `{schemaVersion, startedAt, count:0, recent:[]}` | 이력만 초기화, 현재 종목/보유 정보 유지. UI의 삭제 확인 필수         |
 
 - `watchlist_added` / `watchlist_removed` = 관심 목록 변경. **실제 매수·매도 아님**.
 - `holding_edited` = 사용자 입력 수량/평단 수정. 거래 체결/거래일/손익을 추정하지 않는다.
@@ -126,18 +126,19 @@ main ↔ renderer 계약. 구현: `src/main/index.js` 핸들러, `src/preload/in
 
 ## 설정·앱
 
-| 채널                     | 방식            | 입력                               | 출력                                                                  |
-| ------------------------ | --------------- | ---------------------------------- | --------------------------------------------------------------------- |
-| `settings:get`           | invoke          | —                                  | `{ autoStart, version }`                                              |
-| `settings:set-autostart` | invoke          | boolean                            | 적용된 값                                                             |
-| `lang:get`               | invoke          | —                                  | 언어 코드 (저장값 → OS 언어)                                          |
-| `lang:set`               | invoke          | 언어 코드 (지원하지 않으면 무시)   | 적용된 언어 코드                                                      |
-| `welcome:check`          | invoke          | —                                  | 환영 화면을 보여줄지                                                  |
-| `welcome:dismiss`        | invoke          | —                                  | `true`                                                                |
-| `app:get-update`         | invoke          | —                                  | `{ available, ready }`                                                |
-| `app:check-update`       | invoke          | —                                  | `{ status: 'latest' \| 'available' \| 'ready' \| 'error', version? }` |
-| `app:update-available`   | main → renderer | `{ version, releaseDate, manual }` | `manual`: Mac (직접 내려받기)                                         |
-| `app:update-ready`       | main → renderer | `{ version }`                      | Windows 설치 준비됨                                                   |
-| `app:install-update`     | send            | —                                  | Windows 설치·재실행, Mac 다운로드 페이지                              |
-| `shell:open-external`    | send            | `http(s)://`·`mailto:` URL만       | 기본 브라우저·메일                                                    |
-| `app:quit`               | send            | —                                  | 종료                                                                  |
+| 채널                       | 방식            | 입력                               | 출력                                                                  |
+| -------------------------- | --------------- | ---------------------------------- | --------------------------------------------------------------------- |
+| `settings:get`             | invoke          | —                                  | `{ autoStart, usageStats, version }`                                  |
+| `settings:set-autostart`   | invoke          | boolean                            | 적용된 값                                                             |
+| `settings:set-usage-stats` | invoke          | boolean                            | 적용된 값                                                             |
+| `lang:get`                 | invoke          | —                                  | 언어 코드 (저장값 → OS 언어)                                          |
+| `lang:set`                 | invoke          | 언어 코드 (지원하지 않으면 무시)   | 적용된 언어 코드                                                      |
+| `welcome:check`            | invoke          | —                                  | 환영 화면을 보여줄지                                                  |
+| `welcome:dismiss`          | invoke          | —                                  | `true`                                                                |
+| `app:get-update`           | invoke          | —                                  | `{ available, ready }`                                                |
+| `app:check-update`         | invoke          | —                                  | `{ status: 'latest' \| 'available' \| 'ready' \| 'error', version? }` |
+| `app:update-available`     | main → renderer | `{ version, releaseDate, manual }` | `manual`: Mac (직접 내려받기)                                         |
+| `app:update-ready`         | main → renderer | `{ version }`                      | Windows 설치 준비됨                                                   |
+| `app:install-update`       | send            | —                                  | Windows 설치·재실행, Mac 다운로드 페이지                              |
+| `shell:open-external`      | send            | `http(s)://`·`mailto:` URL만       | 기본 브라우저·메일                                                    |
+| `app:quit`                 | send            | —                                  | 종료                                                                  |

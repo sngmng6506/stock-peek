@@ -57,11 +57,15 @@ import {
   setDockPosition,
   getLanguage,
   setLanguage,
-  getLastPingDate,
-  setLastPingDate,
+  isUsageStatsEnabled,
+  setUsageStatsEnabled,
+  getSentPings,
+  markPingSent,
+  ensureFirstSeen,
   getPanelSize,
   setPanelSize
 } from './preferences.js'
+import { createUsagePing, localDateKey } from '../shared/usagePing.js'
 import electronUpdater from 'electron-updater'
 import { detectLanguage, getLanguageInfo } from '../shared/languages.js'
 import { translate } from '../shared/i18n/index.js'
@@ -109,24 +113,24 @@ const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000
 const UPDATE_CHECK_ON_OPEN_GAP = 15 * 60 * 1000
 let lastUpdateCheck = 0
 
-// 하루 사용자 수 집계: 하루 한 번 최신 릴리즈의 1바이트 파일(ping-win/ping-mac)을 받음.
-// 식별자·사용 정보는 보내지 않음. GitHub 다운로드 수의 하루 증가분 = 그날 사용자 수 (download-badge.yml)
-const PING_URL = `https://github.com/sngmng6506/stock-peek/releases/latest/download/ping-${IS_MAC ? 'mac' : 'win'}`
+// 익명 사용 통계: 최신 릴리즈의 1바이트 파일을 받음 (종류·주기는 shared/usagePing.js).
+// 식별자는 보내지 않음. GitHub 다운로드 수의 증가분을 download-badge.yml이 집계
+const PING_BASE_URL = 'https://github.com/sngmng6506/stock-peek/releases/latest/download/'
 
-async function dailyPing() {
-  if (is.dev) return
-  const today = new Date().toISOString().slice(0, 10)
-  if (getLastPingDate() === today) return
-  try {
-    const res = await eFetch(PING_URL, { cache: 'no-store' })
-    if (res.ok) setLastPingDate(today)
-  } catch {
-    // 오프라인·사내망 차단 등은 조용히 넘어가고 다음 확인 때 다시 시도
-  }
-}
+const usagePing = createUsagePing({
+  isEnabled: () => !is.dev && isUsageStatsEnabled(),
+  getState: () => ({
+    sent: getSentPings(),
+    firstSeen: ensureFirstSeen(localDateKey(new Date())),
+    platform: IS_MAC ? 'mac' : 'win',
+    lang: resolveLanguage()
+  }),
+  markSent: markPingSent,
+  send: async (asset) => (await eFetch(PING_BASE_URL + asset, { cache: 'no-store' })).ok
+})
 
 function checkForUpdates() {
-  dailyPing()
+  usagePing()
   if (is.dev || updateReady) return
   lastUpdateCheck = Date.now()
   autoUpdater.checkForUpdates().catch(() => {})
@@ -850,12 +854,17 @@ app.whenReady().then(() => {
 
   ipcMain.handle('settings:get', () => ({
     autoStart: app.getLoginItemSettings().openAtLogin,
+    usageStats: isUsageStatsEnabled(),
     version: app.getVersion()
   }))
   ipcMain.handle('settings:set-autostart', (_e, enabled) => {
     applyAutoStart(!!enabled)
     refreshTrayMenu()
     return app.getLoginItemSettings().openAtLogin
+  })
+  ipcMain.handle('settings:set-usage-stats', (_e, enabled) => {
+    setUsageStatsEnabled(!!enabled)
+    return isUsageStatsEnabled()
   })
   ipcMain.on('shell:open-external', (_e, url) => {
     if (typeof url === 'string' && /^(https?:\/\/|mailto:)/.test(url)) {
@@ -1037,6 +1046,7 @@ app.whenReady().then(() => {
     console.error('autoUpdater error:', err?.message || err)
   })
   if (!is.dev) {
+    ensureFirstSeen(localDateKey(new Date()))
     checkForUpdates()
     setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL)
   }

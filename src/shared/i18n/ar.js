@@ -118,6 +118,9 @@ export default {
   // SettingsModal
   'settings.title': 'الإعدادات',
   'settings.autostart': 'التشغيل عند بدء النظام',
+  'settings.usageStats': 'إحصاءات استخدام مجهولة',
+  'settings.usageStatsHint':
+    'نحصي عدد الأجهزة ومدة الاستخدام واللغة فقط. لا تُرسل الأسهم أو الحيازات أو أي معرّفات.',
   'settings.donate': '☕ ادعمني بكوب قهوة',
   'settings.version': 'الإصدار',
   'settings.contact': 'تواصل',

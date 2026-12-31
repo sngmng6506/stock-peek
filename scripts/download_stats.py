@@ -4,12 +4,16 @@
 출력(그 폴더에):
   downloads.json  README 배지 (shields.io endpoint) — 설치 파일(.exe·.dmg) 다운로드 합계
   usage.csv       관측 시점별 누적값과 직전 관측 이후 증가분, 활성 기기 수
+  usage-segments.csv  날짜·신호별 증가분 (매주·매월 신호)
+  usage-weekly.csv    주별 사용 기기 수, 사용 기간·언어 구분 (week는 월요일)
+  usage-monthly.csv   월별 사용 기기 수
   stats-state.json  GitHub 자산 ID별 마지막 다운로드 수와 보존된 누적 합계
 
 하루 사용자 수: 앱(v1.6.17~)은 하루 한 번 최신 릴리즈의 ping-win/ping-mac(1바이트)을 받음.
 그 다운로드 수의 관측 간 증가분이 해당 구간에 앱을 켠 기기 수의 근사값 (식별자 없음).
-date는 관측 종료일(UTC)이고, period_start_utc~period_end_utc가 실제 집계 구간이다.
-GitHub Actions 실행 시각은 유동적이므로 이 구간은 달력상 하루와 정확히 일치하지 않는다.
+date는 집계한 한국 날짜이고(2026-12-30까지는 관측 종료일 UTC), period_start_utc~period_end_utc가
+실제 집계 구간이다. 한국 자정 직후 실행해 하루와 맞추지만 GitHub Actions가 늦게 실행되면 조금 어긋난다.
+실행이 하루 빠지면 다음 행에 이틀 치가 합쳐진다 (period_start_utc로 확인).
 
 추정치(ping 이전 버전 포함 참고용): 앱은 실행 중 업데이트를 확인하며 latest.yml(Windows)·latest-mac.yml(Mac)을 받음.
 시작 시 1번 + 1시간마다 + 패널 열 때(15분에 1번까지). 하루 몇 시간 켜두는 사용자가
@@ -22,6 +26,65 @@ import os
 import sys
 
 CHECKS_PER_USER_PER_DAY = 12
+KST = datetime.timezone(datetime.timedelta(hours=9))
+TENURES = ['new', '1w', '4w', 'before']
+LANGS = ['ko', 'en', 'ja', 'ar']
+
+
+def usage_date(now):
+    """한국 자정 이후 정오 전에 실행되면 전날을 집계한 것으로 본다."""
+    return (now.astimezone(KST) - datetime.timedelta(hours=12)).date().isoformat()
+
+
+def is_segment(name):
+    return name == 'ping-month' or name.startswith(('ping-week-', 'ping-lang-'))
+
+
+def read_rows(path):
+    if not os.path.exists(path):
+        return []
+    with open(path, newline='') as f:
+        return list(csv.DictReader(f))
+
+
+def write_rows(path, header, rows):
+    with open(path, 'w', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=header, extrasaction='ignore', restval='')
+        w.writeheader()
+        w.writerows(rows)
+
+
+def write_segments(out_dir, today, increments):
+    """증가분을 날짜별로 더한다. 같은 날 다시 실행하면 새로 늘어난 만큼만 더해진다."""
+    path = os.path.join(out_dir, 'usage-segments.csv')
+    counts = {(r['date'], r['signal']): int(r['count']) for r in read_rows(path)}
+    for name, n in increments.items():
+        if n:
+            counts[(today, name)] = counts.get((today, name), 0) + n
+    write_rows(path, ['date', 'signal', 'count'],
+               [{'date': d, 'signal': s, 'count': n} for (d, s), n in sorted(counts.items())])
+
+    weeks, months = {}, {}
+    for (day, name), n in sorted(counts.items()):
+        if name == 'ping-month':
+            row = months.setdefault(day[:7], {'month': day[:7], 'devices': 0})
+            row['devices'] += n
+            continue
+        date = datetime.date.fromisoformat(day)
+        monday = (date - datetime.timedelta(days=date.weekday())).isoformat()
+        week = weeks.setdefault(monday, {
+            'week': monday, 'devices': 0,
+            **{f'tenure_{t}': 0 for t in TENURES}, **{f'lang_{c}': 0 for c in LANGS}})
+        if name.startswith('ping-week-'):
+            week['devices'] += n
+            key = 'tenure_' + name[len('ping-week-'):]
+        else:
+            key = 'lang_' + name[len('ping-lang-'):]
+        week[key] = week.get(key, 0) + n
+    write_rows(os.path.join(out_dir, 'usage-weekly.csv'),
+               ['week', 'devices', *(f'tenure_{t}' for t in TENURES), *(f'lang_{c}' for c in LANGS)],
+               weeks.values())
+    write_rows(os.path.join(out_dir, 'usage-monthly.csv'), ['month', 'devices'], months.values())
 
 
 def main(out_dir):
@@ -39,6 +102,7 @@ def main(out_dir):
     current = {kind: 0 for kind in kinds}
     assets = {}
     deltas = {kind: 0 for kind in kinds}
+    segments = {}
     for r in releases:
         for a in r.get('assets', []):
             name, n = a['name'], a['download_count']
@@ -50,6 +114,12 @@ def main(out_dir):
                 kind = 'ping_win'
             elif name == 'ping-mac':
                 kind = 'ping_mac'
+            elif is_segment(name):
+                key = str(a['id'])
+                assets[key] = n
+                before = state['assets'].get(key, 0) if state is not None else 0
+                segments[name] = segments.get(name, 0) + max(0, n - before)
+                continue
             else:
                 continue
             key = str(a['id'])
@@ -83,9 +153,9 @@ def main(out_dir):
               'ping_win_total', 'ping_mac_total',
               'update_checks_total', 'installer_downloads_total',
               'update_checks_day', 'installer_downloads_day', 'active_users_estimate']
-    sampled_at = (datetime.datetime.now(datetime.timezone.utc)
-                  .isoformat(timespec='seconds').replace('+00:00', 'Z'))
-    today = sampled_at[:10]
+    now = datetime.datetime.now(datetime.timezone.utc)
+    sampled_at = (now.isoformat(timespec='seconds').replace('+00:00', 'Z'))
+    today = usage_date(now)
     rows = [r for r in rows if r['date'] != today]  # 같은 날 재실행은 덮어씀
     prev = rows[-1] if rows else None
     def prev_int(key):
@@ -115,6 +185,7 @@ def main(out_dir):
         w = csv.DictWriter(f, fieldnames=header, extrasaction='ignore', restval='')
         w.writeheader()
         w.writerows(rows)
+    write_segments(out_dir, today, segments)
     with open(state_path, 'w') as f:
         json.dump({'assets': assets, 'totals': totals}, f, sort_keys=True)
         f.write('\n')

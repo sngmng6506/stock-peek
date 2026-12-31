@@ -63,6 +63,7 @@ const api = {
   },
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setAutoStart: (enabled) => ipcRenderer.invoke('settings:set-autostart', enabled),
+  setUsageStats: (enabled) => ipcRenderer.invoke('settings:set-usage-stats', enabled),
   openExternal: (url) => ipcRenderer.send('shell:open-external', url),
   quitApp: () => ipcRenderer.send('app:quit'),
   pinPanel: () => ipcRenderer.send('panel:pin'),
