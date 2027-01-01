@@ -13,7 +13,12 @@ import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
 import { createReportService } from '../server/p4/reportService.js'
-import { createTrialNarrator, MODEL_REASONING, schemaFor } from '../server/p4/trialNarrator.js'
+import {
+  createTrialNarrator,
+  FAST_REPORT_MODEL,
+  modelReasoning,
+  schemaFor
+} from '../server/p4/trialNarrator.js'
 import { streamCompletion } from '../server/p4/modelStream.js'
 import {
   createOfficialCompanyLookup,
@@ -30,6 +35,7 @@ const HELP = `사용법:
   npm run report -- --check                 키와 연결만 확인 (AI 호출 없음)
   npm run report -- --check-ai              AI 호출이 어디서 막히는지 점검 (몇십 원)
   npm run report -- 005930 "투자 관점"       한국 종목
+  npm run report -- --fast 005930 "투자 관점"   본문·검색 모두 Gemini Flash-Lite
   npm run report -- NVDA "투자 관점"         미국 종목
 옵션: --lang ko|en|ja|ar   --no-web (뉴스·비슷한 회사 제외)`
 const LANGS = ['ko', 'en', 'ja', 'ar']
@@ -44,6 +50,7 @@ export function parseArgs(argv) {
     if (a === '--demo') return demoOptions
     if (a === '--check') opts.check = true
     else if (a === '--check-ai') opts.checkAi = opts.check = true
+    else if (a === '--fast') opts.fast = true
     else if (a === '--no-web') opts.web = false
     else if (a === '--lang') opts.locale = argv[++i]
     else if (a.startsWith('--')) throw new Error('ERR_USAGE')
@@ -185,16 +192,29 @@ export function createMemoryLedger(maxCallMicroUsd, reservedCalls) {
   }
 }
 
-function configFrom(env) {
+export function configFrom(env, options = {}) {
   const missing = ['OPENROUTER_API_KEY', 'DART_API_KEY'].filter((k) => !env[k]?.trim())
   if (missing.length) throw Object.assign(new Error('ERR_KEYS'), { missing })
   const maxCallUsd = Number(env.REPORT_LOCAL_MAX_CALL_USD || 0.5)
   if (!(maxCallUsd > 0 && maxCallUsd <= 10)) throw new Error('ERR_CONFIG')
+  let dartCorpMap = {}
+  if (env.DART_CORP_MAP_JSON) {
+    try {
+      dartCorpMap = JSON.parse(env.DART_CORP_MAP_JSON)
+    } catch {
+      throw new Error('ERR_CONFIG')
+    }
+    if (!dartCorpMap || Array.isArray(dartCorpMap) || typeof dartCorpMap !== 'object')
+      throw new Error('ERR_CONFIG')
+  }
   return {
+    dartCorpMap,
     openrouter: env.OPENROUTER_API_KEY.trim(),
     dart: env.DART_API_KEY.trim(),
-    webModel: env.REPORT_WEB_MODEL?.trim(),
-    model: env.REPORT_MODEL?.trim() || 'anthropic/claude-sonnet-5.5',
+    webModel: options.fast ? FAST_REPORT_MODEL : env.REPORT_WEB_MODEL?.trim(),
+    model: options.fast
+      ? FAST_REPORT_MODEL
+      : env.REPORT_MODEL?.trim() || 'anthropic/claude-sonnet-5.5',
     agent: env.SEC_USER_AGENT?.trim() || 'StockPeek/1.0 (sngmng6506@gmail.com)',
     maxCallMicroUsd: Math.ceil(maxCallUsd * 1_000_000)
   }
@@ -224,6 +244,8 @@ export async function checkKeys({ config, fetchImpl }) {
         headers: { Authorization: 'Bearer ' + config.openrouter },
         signal: AbortSignal.timeout(20000)
       })
+      if (res.status === 401)
+        return { ok: false, detail: '인증 실패(401). OPENROUTER_API_KEY를 확인하세요.' }
       if (!res.ok) return { ok: false, detail: 'HTTP ' + res.status }
       const left = (await res.json())?.data?.limit_remaining
       return {
@@ -284,7 +306,7 @@ export async function checkAi({ config, fetchImpl, timeoutMs = 60_000 }) {
   const ask = {
     model: config.model,
     max_tokens: 1500,
-    reasoning: { ...MODEL_REASONING },
+    reasoning: modelReasoning(config.model),
     usage: { include: true },
     messages: [{ role: 'user', content: 'Reply with one word: OK' }]
   }
@@ -342,6 +364,7 @@ export async function generateReport({
     fetchJson,
     fetchImpl: official,
     dartApiKey: config.dart,
+    dartCorpMap: config.dartCorpMap,
     secUserAgent: config.agent
   })
   const narrator = createTrialNarrator({
@@ -470,7 +493,7 @@ const MESSAGES = {
 async function main() {
   const options = parseArgs(process.argv.slice(2))
   if (!options.demo && existsSync('.env')) process.loadEnvFile('.env')
-  const config = options.demo ? demoConfig : configFrom(process.env)
+  const config = options.demo ? demoConfig : configFrom(process.env, options)
   if (options.checkAi) {
     out('AI 호출을 네 가지로 나눠 점검합니다. 길면 4분 걸립니다.')
     const { rows, verdict } = await checkAi({ config, fetchImpl: fetch })
@@ -497,6 +520,7 @@ async function main() {
       ? '가상 데이터로 견본을 만듭니다. 실제 기업·기사·AI 호출이 아닙니다.'
       : `${options.stock.key} 리포트를 만드는 중입니다. 몇 분 걸릴 수 있습니다.`
   )
+  const started = Date.now()
   const { result, costUsd } = await generateReport({
     options,
     config,
@@ -505,6 +529,7 @@ async function main() {
     onProgress: (message) => process.stderr.write(message + '\n'),
     onModelError: (message) => process.stderr.write(message + '\n')
   })
+  if (!options.demo) out('생성 시간(PDF 제외) ' + ((Date.now() - started) / 1000).toFixed(2) + '초')
   if (result.status === 'no_new_filings') return out('최근 90일 동안 새 공시가 없습니다.')
   await mkdir('.private', { recursive: true })
   const stamp = result.asOf.slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
@@ -529,7 +554,7 @@ async function main() {
     out('일부 자료를 불러오지 못했습니다: ' + result.coverage.issues.join(', '))
   if (result.webContext?.issues.length)
     out('웹 검색 일부 실패: ' + result.webContext.issues.join(', '))
-  if (!options.demo) out(`AI 비용(추정): $${costUsd.toFixed(4)}`)
+  if (!options.demo) out(`AI 비용(추정) $${costUsd.toFixed(6)}`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href)

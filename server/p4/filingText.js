@@ -579,7 +579,13 @@ export function createDartCorpCodeResolver({
     corpCache = { codes: new Map(data.entries), expires: data.expires }
     return corpCache.codes
   }
-  return async function resolveDartCorpCode(symbol) {
+  const directory = () => {
+    if (corpCache && corpCache.expires > Date.now()) return Promise.resolve(corpCache.codes)
+    return (loading ||= loadCodes().finally(() => {
+      loading = null
+    }))
+  }
+  async function resolveDartCorpCode(symbol) {
     if (
       typeof symbol !== 'string' ||
       !/^[0-9A-Z]{6}$/.test(symbol) ||
@@ -610,18 +616,11 @@ export function createDartCorpCodeResolver({
         return fail()
       }
     }
-    let codes = corpCache && corpCache.expires > Date.now() ? corpCache.codes : null
-    if (!codes) {
-      try {
-        codes = await (loading ||= loadCodes().finally(() => {
-          loading = null
-        }))
-      } catch {
-        return fail()
-      }
-    }
-    const code = codes.get(symbol)
+    const codes = await directory().catch(() => null)
+    const code = codes?.get(symbol)
     if (!code) return fail()
     return code
   }
+  resolveDartCorpCode.preload = () => directory().catch(() => null)
+  return resolveDartCorpCode
 }

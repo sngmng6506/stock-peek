@@ -393,7 +393,7 @@ function secFixture({ mode = 'filing' } = {}) {
       calls.model.push(JSON.parse(opts.body))
       assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
       const prompt = JSON.parse(calls.model.at(-1).messages.at(-1).content)
-      const ref = { sourceId: prompt.sources[0].id, quoteId: prompt.sources[0].excerpts[0].id }
+      const ref = prompt.sources[0].excerpts[0].id
       const proposal = {
         title: 'Revenue review',
         summary: 'Revenue was 120.',
@@ -1028,7 +1028,7 @@ test('one targeted repair keeps the evidence and verdict, settles both calls and
             title: 'Different title'
           })
         const s = JSON.parse(body.messages.at(-1).content).sources[0]
-        const q = { sourceId: s.id, quoteId: s.excerpts[0].id }
+        const q = s.excerpts[0].id
         return send({
           title: 'Revenue',
           summary: 'Revenue was reported.',

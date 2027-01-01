@@ -89,7 +89,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
     unit: r.currency,
     sourceId: source.id
   }))
-  const q = { sourceId: source.id, quoteId: 'q0' }
+  const q = 'q1'
   const draft = {
     title: 'Revenue review',
     summary: 'Revenue was 120.',
@@ -105,7 +105,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
       wording: [],
       breakers: []
     },
-    citations: { title: q, summary: q, comment: q, conclusion: q, revision: null }
+    citations: { title: q, summary: q, comment: q, revision: q, unverified: q }
   }
   const narrate = createTrialNarrator({
     apiKey: 'offline-test',
@@ -113,6 +113,15 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
     fetchImpl: async (url, opts) => {
       assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
       assert.doesNotMatch(opts.body, /quantity|avgPrice/)
+      const request = JSON.parse(opts.body)
+      const { sources } = JSON.parse(request.messages[1].content)
+      assert.ok(!Object.hasOwn(sources[0], 'id'))
+      assert.equal(sources[0].excerpts[0].id, q)
+      assert.ok(
+        request.response_format.json_schema.schema.properties.citations.properties.title.enum.includes(
+          q
+        )
+      )
       return {
         ok: true,
         json: async () => ({
@@ -132,6 +141,11 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
     narrate
   })
   assert.equal(facts.length, 2)
+  assert.equal(out.attempts.length, 1)
+  assert.equal(out.narrative.citations.title.sourceId, source.id)
+  // Separate SEC paragraphs are normalized to spaces before excerpt selection.
+  assert.equal(out.narrative.citations.title.quote, 'Revenue was 120. Operating income was 20.')
+  assert.equal(out.narrative.citations.title.quote, source.text.replace(/\s+/gu, ' ').trim())
   assert.equal(out.attempts[0].usage.costUsd, 0.001)
   assert.match(out.html, /Revenue was 120/)
   assert.match(out.html, /Fits my view/)

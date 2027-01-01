@@ -18,16 +18,18 @@ const obj = (properties, required = Object.keys(properties)) => ({
 // not every provider supports maxLength/maxItems in strict structured output.
 // Includes thinking tokens, which current Claude models always use.
 export const MODEL_MAX_TOKENS = 8000
-export const MODEL_REASONING = Object.freeze({ effort: 'low', exclude: true })
-export const schemaFor = (locale) => {
+export const FAST_REPORT_MODEL = 'google/gemini-3.5-flash-lite'
+export function modelReasoning(model) {
+  return { effort: model === FAST_REPORT_MODEL ? 'minimal' : 'low', exclude: true }
+}
+export const schemaFor = (locale, quoteIds = ['q1']) => {
   // Korean and Japanese say more per character and take more room on the page.
   const density = { ko: 0.6, ja: 0.5 }[locale] || 1
   const str = (max, purpose = '') => ({
     type: 'string',
     description: (purpose ? purpose + ' ' : '') + `At most ${Math.floor(max * density)} characters.`
   })
-  const quote = obj({ sourceId: { type: 'string' }, quoteId: { type: 'string' } })
-  const nullableQuote = { anyOf: [quote, { type: 'null' }] }
+  const quote = { type: 'string', enum: quoteIds }
   const list = (max, items) => ({ type: 'array', description: `At most ${max} items.`, items })
   return obj({
     title: str(32, 'The single most useful conclusion, not a topic.'),
@@ -63,8 +65,8 @@ export const schemaFor = (locale) => {
       title: quote,
       summary: quote,
       comment: quote,
-      revision: nullableQuote,
-      unverified: nullableQuote
+      revision: quote,
+      unverified: quote
     })
   })
 }
@@ -103,16 +105,16 @@ function shortlist(items, limit) {
   return new Set(selected)
 }
 
-// One budget across the three filings. Keep a minimum per source, leave
-// IDs in original order, and reserve space for a relevant risk or slowdown.
+// One budget across the three filings. Keep a minimum per source and
+// reserve space for a relevant risk or slowdown.
 function selectSources(sources, rank) {
-  const candidates = sources.map(({ text }) => {
+  const candidates = sources.map(({ text }, source) => {
     const seen = new Set()
     const rows = []
-    for (const [index, chunk] of chunkSentences(text, 280).entries()) {
+    for (const chunk of chunkSentences(text, 280)) {
       if (seen.has(chunk)) continue
       seen.add(chunk)
-      rows.push({ id: 'q' + index, text: chunk, ...rank(chunk) })
+      rows.push({ source, text: chunk, ...rank(chunk) })
     }
     return rows
   })
@@ -122,11 +124,17 @@ function selectSources(sources, rank) {
   }
   const rest = candidates.flat().filter((row) => !keep.has(row))
   for (const row of shortlist(rest, 14 - keep.size)) keep.add(row)
+  // Unique short handles across the whole prompt. The model never needs to
+  // transcribe an accession number or emit a source/quote pair.
+  const ordered = [...keep].sort((a, b) => b.score - a.score)
+  const excerpts = sources.map(() => [])
+  for (const [i, q] of ordered.entries())
+    excerpts[q.source].push({ id: 'q' + (i + 1), text: q.text })
   return sources.map(({ id, title, publishedAt, url }, i) => ({
     id,
     title,
     publishedAt: url ? filingDay({ url, publishedAt }) : publishedAt,
-    excerpts: candidates[i].filter((q) => keep.has(q)).map(({ id, text }) => ({ id, text }))
+    excerpts: excerpts[i]
   }))
 }
 
@@ -145,18 +153,36 @@ function selectChanges(changes, rank) {
   return rows.filter((r) => keep.has(r)).map((r) => r.change)
 }
 
+function modelPrompt(prompt) {
+  const best = (s) => Number(s.excerpts[0]?.id.slice(1) ?? Infinity)
+  const sources = prompt.sources.map(({ title, publishedAt, excerpts }) => ({
+    title,
+    publishedAt,
+    excerpts
+  }))
+  sources.sort((a, b) => best(a) - best(b))
+  return { ...prompt, sources }
+}
+
 function resolveQuoteIds(draft, prompt, usage) {
   const lookup = new Map(
-    prompt.sources.map((s) => [s.id, new Map(s.excerpts.map((q) => [q.id, q.text]))])
+    prompt.sources.flatMap((s) => s.excerpts.map((q) => [q.id, { sourceId: s.id, quote: q.text }]))
   )
   const resolve = (ref) => {
-    const quote = ref && lookup.get(ref.sourceId)?.get(ref.quoteId)
-    if (!quote) fail('ERR_REPORT_CITATION', usage)
-    return { sourceId: ref.sourceId, quote }
+    const evidence = lookup.get(ref)
+    if (!evidence) fail('ERR_REPORT_CITATION', usage)
+    return evidence
   }
   const same = (a, b) => a.sourceId === b.sourceId && a.quote === b.quote
   try {
     const memo = prompt.memo.trim()
+    // An explicit product acronym in the headline must occur in its own
+    // cited passage. Do not silently swap in a different citation.
+    const title = resolve(draft.citations.title)
+    const terms =
+      String(draft.title).match(/(?<![a-zA-Z0-9])[A-Z]{2,}[A-Z0-9]*(?![a-zA-Z0-9])/g) || []
+    const cited = new Set(title.quote.toUpperCase().match(/[A-Z0-9]+/g))
+    if (terms.some((term) => !cited.has(term))) fail('ERR_REPORT_CITATION', usage)
     const drivers = draft.insight.drivers.map((d) => ({ ...d, evidence: resolve(d.evidence) }))
     const side = (stance) =>
       memo
@@ -218,7 +244,7 @@ function resolveQuoteIds(draft, prompt, usage) {
       },
       checkpoints: [],
       citations: {
-        title: resolve(draft.citations.title),
+        title,
         summary: resolve(draft.citations.summary),
         comment: resolve(draft.citations.comment),
         revision: revision ? resolve(draft.citations.revision) : null,
@@ -346,6 +372,7 @@ export function createTrialNarrator({ fetchImpl, apiKey, model, providerMaxPrice
     let prompt, repair
     try {
       prompt = buildTrialPrompt(input)
+      if (!prompt.sources.some((s) => s.excerpts.length)) fail('ERR_TRIAL_INPUT')
       if (input.previousDraft) repair = planFindingRepair(input.previousDraft, input.comparison)
     } catch (error) {
       // Nothing was sent, so nothing was charged.
@@ -362,7 +389,7 @@ export function createTrialNarrator({ fetchImpl, apiKey, model, providerMaxPrice
         stream: false,
         max_tokens: MODEL_MAX_TOKENS,
         usage: { include: true },
-        reasoning: { ...MODEL_REASONING },
+        reasoning: modelReasoning(model),
         provider: providerMaxPrice
           ? {
               require_parameters: true,
@@ -381,7 +408,10 @@ export function createTrialNarrator({ fetchImpl, apiKey, model, providerMaxPrice
             strict: true,
             schema: repair
               ? obj(Object.fromEntries(repair.fields.map(({ key }) => [key, { type: 'string' }])))
-              : schemaFor(prompt.locale)
+              : schemaFor(
+                  prompt.locale,
+                  prompt.sources.flatMap((s) => s.excerpts.map((q) => q.id))
+                )
           }
         },
         messages: repair
@@ -405,21 +435,25 @@ export function createTrialNarrator({ fetchImpl, apiKey, model, providerMaxPrice
                   'The memo is a hypothesis, not a fact. Test it: name the specific assumption inside it that the evidence confirms or breaks.',
                   'profitChange is arithmetic already computed and shown to the reader. Use drivers to explain why it happened, from what the company says: which product, customer, price, cost, currency or one-off item. Order by importance and prefer specific mechanisms over general statements. Attribute explanations to the company. If the filings give no reason, say so in unverified instead of guessing.',
                   'stance says whether that driver supports or challenges the memo; use neutral if it does neither or if the memo is empty.',
-                  'wordingChanges lists sentences that changed since the previous filing of the same type. Select only those a careful investor would want to know (risks, demand, pricing, customers, investment, litigation) and say in meaning what shifted and why it matters. Skip legal boilerplate, reordering and style edits. Return an empty array if none matters.',
+                  'wordingChanges lists sentences that changed since the previous filing of the same type. Select only those a careful investor would want to know (risks, demand, pricing, customers, investment, litigation) and say in meaning what shifted and why it matters. Prefer a direct comparison about the memo. Skip unrelated segments, legal boilerplate, reordering and style edits. Return an empty array if none matters.',
                   'breakers are observable conditions in a future filing that would show the memo is wrong. Require an explicit contrary statement or observable reversal, with the item and direction. Silence or deleted wording alone cannot disprove a hypothesis. Never write generic advice such as "check the margin" or "watch the market". If the memo is empty, give conditions that would confirm or reverse the main finding.',
-                  'For every evidence and citations field select an existing sourceId and quoteId from the supplied excerpts. Never write a quote yourself. Use null for citations.revision or citations.unverified when that field is empty.',
+                  'For evidence and citations choose just one excerpt ID (q1, q2, ...) that directly supports the statement. The title must use the same exact product names or acronyms as its own quoted passage. Never cite insider ownership notices for operating results. Never generate a quote. For unverified, cite the passage whose limits you explain. When revision or unverified is empty, repeat the comment ID in its unused citation slot.',
                   'Prefer prose without numbers. Avoid quarter digits and percentages. Product names with digits in drivers, wording or breakers must occur exactly in that single cited passage. No digits elsewhere.',
                   'Do not repeat the same point in title, summary, comment and drivers. The verdict comment states the deciding reason in one sentence.',
-                  'In unverified, say what these filings do not establish that would matter most; do not claim it was never disclosed. Use an empty string if nothing matters.',
+                  'In unverified, say what these filings do not establish that would matter most; only say it was not verified in these extracts. Never claim the issuer did not disclose it. Use an empty string if nothing matters.',
                   'Verdict reset requires a challenging driver with directly contrary evidence; if evidence is insufficient use defer. For an empty memo use defer, empty memoMarks and an empty revision. Revision is empty unless revise or reset, and rewrites the memo as a sharper testable view.',
-                  'Add up to two memoMarks only when a phrase is clearly grounded: a supported mark cites the evidence of a supporting driver, an uncertain mark cites a challenging driver or citations.unverified.',
-                  'Never invent numbers, dates, causes or future events. No buy, sell or hold recommendations, price targets, forecasts or rankings.',
+                  'Add up to two memoMarks only when a phrase is clearly grounded. An expectation is never a confirmed future outcome: a supported mark cites the evidence of a supporting driver, an uncertain mark cites a challenging driver or citations.unverified.',
+                  'Use specific product names and identify the business segment. Write natural sentences with proper spacing. Distinguish an overall market trend from evidence specific to the named product. Never invent numbers, dates, causes or future events. No buy, sell or hold recommendations, price targets, forecasts or rankings.',
+                  'Do not turn reported sales growth into a claim of surging demand. Titles should be factual, neutral and specific. Differentiate observed results from future plans. In Korean avoid exaggeration such as 급증 unless the cited passage explicitly uses that term.',
                   'Supply limits alone do not contradict demand growth. Distinguish demand from shipments. In Korean avoid the phrases 비중 확대, 비중 축소, 비중 조절 even about product mix. Describe the actual product sales plan instead. ERR_REPORT_ADVICE means remove all trading language.',
-                  'If feedback is present, correct the indicated validation error: ERR_REPORT_NUMBER means a digit was not in its cited excerpt; ERR_REPORT_TEXT means a field was empty or too long; ERR_REPORT_CITATION means an unknown ID.',
+                  'If feedback is present, correct the indicated validation error: ERR_REPORT_NUMBER means a digit was not in its cited excerpt; ERR_REPORT_TEXT means a field was empty or too long; ERR_REPORT_CITATION means an unknown ID or a title whose product name does not occur in its own quote.',
                   'Respect all length limits. Return only the JSON object.'
                 ].join(' ')
               },
-              { role: 'user', content: JSON.stringify(prompt) }
+              {
+                role: 'user',
+                content: JSON.stringify(modelPrompt(prompt))
+              }
             ]
       })
     })

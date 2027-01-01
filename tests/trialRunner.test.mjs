@@ -108,7 +108,7 @@ test('model citation IDs resolve only to exact provided source excerpts', async 
     publishedAt: '2026-01-01',
     text: 'Revenue increased. Operating income declined.'
   }
-  const ref = { sourceId: 's1', quoteId: 'not-a-real-id' }
+  const ref = 'not-a-real-id'
   const draft = {
     title: 'Review',
     summary: 'Review results.',
@@ -205,6 +205,7 @@ test('prompt keeps literal evidence for each source, a contrary passage and rele
     comparison: { changes }
   })
   assert.equal(p.sources.flatMap((s) => s.excerpts).length, 14)
+  assert.equal(new Set(p.sources.flatMap((s) => s.excerpts.map((q) => q.id))).size, 14)
   for (const s of p.sources) {
     assert.ok(s.excerpts.length >= 2)
     assert.ok(s.excerpts.some((q) => q.text === risk))
@@ -213,4 +214,53 @@ test('prompt keeps literal evidence for each source, a contrary passage and rele
   }
   assert.equal(p.wordingChanges.length, 6)
   assert.ok(p.wordingChanges.some((c) => c.id === 'w13'))
+})
+
+test('headline evidence must contain the exact product code even if other filings mention it', async () => {
+  const base = { ...source, text: 'HBM demand increased for the company.' }
+  const other = { ...source, id: 'other', text: 'An officer disclosed a change in shares owned.' }
+  const run = async (title, wrong) => {
+    const narrate = createTrialNarrator({
+      model: 'google/gemini-3.5-flash-lite',
+      apiKey: 'test',
+      fetchImpl: async (_url, options) => {
+        const request = JSON.parse(options.body)
+        assert.equal(request.reasoning.effort, 'minimal')
+        const excerpts = JSON.parse(request.messages.at(-1).content).sources.flatMap(
+          (s) => s.excerpts
+        )
+        const q = excerpts.find((e) => e.text.includes('HBM')).id
+        const otherId = excerpts.find((e) => !e.text.includes('HBM')).id
+        assert.deepEqual(
+          new Set(
+            request.response_format.json_schema.schema.properties.citations.properties.title.enum
+          ),
+          new Set([q, otherId])
+        )
+        const reply = {
+          title,
+          summary: 'Demand review',
+          view: { verdict: 'defer', comment: 'Test', memoMarks: [], unverified: '', revision: '' },
+          insight: { drivers: [], breakers: [], wording: [] },
+          citations: {
+            title: wrong ? otherId : q,
+            summary: q,
+            comment: q,
+            unverified: q,
+            revision: q
+          }
+        }
+        return Response.json({
+          usage: { cost: 0.001 },
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(reply) } }]
+        })
+      }
+    })
+    return narrate({ company: 'Company', memo: 'HBM', sources: [other, base] })
+  }
+  await assert.rejects(run('HBM 수요 증가', true), /ERR_REPORT_CITATION/)
+  await assert.rejects(run('HBM4 수요 증가', false), /ERR_REPORT_CITATION/)
+  const good = await run('HBM 수요 증가', false)
+  assert.equal(good.draft.citations.title.sourceId, base.id)
+  assert.equal(good.draft.citations.unverified, null)
 })
