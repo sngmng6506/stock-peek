@@ -1,9 +1,17 @@
+import { createHash } from 'node:crypto'
+import { apiOriginFromEnv, DEFAULT_API_ORIGIN } from '../shared/proClient.js'
 import Store from 'electron-store'
 import { safeStorage } from 'electron'
 
 // Pro session token: encrypted at rest with the OS keychain (DPAPI on Windows).
-// If OS encryption is unavailable the token is kept in memory only (sign-in per app run).
-const store = new Store({ name: 'pro-account' })
+// Require OS encryption before retaining an account.
+const origin = apiOriginFromEnv(process.env)
+const store = new Store({
+  name:
+    origin === DEFAULT_API_ORIGIN
+      ? 'pro-account'
+      : 'pro-account-' + createHash('sha256').update(origin).digest('hex')
+})
 let memory = null
 
 export function getSession() {
@@ -23,12 +31,12 @@ export function getSession() {
 }
 
 export function setSession({ email, token }) {
+  if (!safeStorage.isEncryptionAvailable()) throw new Error('ERR_TRIAL_STORAGE')
+  store.set('session', {
+    email: email || null,
+    token: safeStorage.encryptString(token).toString('base64')
+  })
   memory = { email, token }
-  if (safeStorage.isEncryptionAvailable())
-    store.set('session', {
-      email: email || null,
-      token: safeStorage.encryptString(token).toString('base64')
-    })
 }
 
 export function clearSession() {

@@ -1,10 +1,9 @@
 // English
 export default {
-  'ai.title': 'AI analysis setup',
+  'ai.title': 'AI analysis',
   'ai.previewOnly':
     'AI reports are not available yet. For now you can only preview, on this PC, the data that would be sent.',
   'ai.stocks': 'Stocks to analyze',
-  'ai.stockLimit': 'Select up to five stocks.',
   'ai.noStocks': 'No watchlist stocks.',
   'ai.thesis': 'My investment thesis (optional)',
   'ai.thesisPlaceholder': 'Write the business, earnings or industry factors that matter to you.',
@@ -89,6 +88,35 @@ export default {
   'card.editHolding': 'Edit holding',
   'card.stale': 'Update failed · last price',
   // HoldingEditModal
+  'view.label': 'My view (optional)',
+  'view.placeholder': 'Write why you are watching this stock',
+  'view.add': 'New version',
+  'view.versions': 'View versions',
+  'view.reason': 'Why it changed (optional)',
+  'view.date': 'Date',
+  'view.changeDate': 'Change date',
+  'view.manual': 'entered by hand',
+  'view.autoDate': 'Use last edited date',
+  'view.past': 'Only the date of an earlier version can be changed',
+  'view.removeConfirm':
+    'Remove {v}? Your view notes and their versions will be deleted too. This cannot be undone.',
+  'backup.title': 'Move to another PC',
+  'backup.hint':
+    'Move your watchlist, holdings and view notes with a file. The file contains your holdings as plain text, so keep it safe.',
+  'backup.export': 'Export to file',
+  'backup.import': 'Import from file',
+  'backup.exported': 'File saved',
+  'backup.imported': 'Imported {v} stocks',
+  'backup.confirm': 'Import {v} stocks?',
+  'backup.confirmDetail':
+    'Missing stocks are added. For stocks on both PCs, quantity and average price are replaced by the file. All view versions from both are kept. Stocks only on this PC stay as they are.',
+  'error.ERR_VIEW_TEXT': 'Notes can be up to 150 characters and reasons up to 40',
+  'error.ERR_VIEW_DATE':
+    'Choose a date up to today, between the dates of the versions before and after',
+  'error.ERR_VIEW_LIMIT': 'You can keep up to 50 versions',
+  'error.ERR_VIEW_STORE': 'Could not read the saved view notes',
+  'error.ERR_BACKUP_FILE': 'This file cannot be imported',
+  'error.ERR_BACKUP_SAVE': 'Could not save the file',
   'holding.title': 'Edit Holding',
   'holding.quantity': 'Quantity',
   'holding.avgPrice': 'Avg. Price',
@@ -119,11 +147,16 @@ export default {
   // SettingsModal
   'settings.title': 'Settings',
   'settings.autostart': 'Launch at login',
+  'settings.usageStats': 'Anonymous usage stats',
+  'settings.usageStatsHint':
+    'Counts devices, length of use and language only. No stocks, holdings or identifiers are sent.',
   'settings.donate': '☕ Support on Ko-fi',
   'settings.version': 'Version',
   'settings.contact': 'Contact',
   'settings.contactTitle': 'Send an email',
   'settings.language': 'Language',
+  'app.updateReady': 'New version v{v} · Update',
+  'app.updateDownload': 'New version v{v} · Download',
   'settings.updateReady': 'Downloaded — click to restart',
   'settings.updateDownloading': 'Downloading…',
   'settings.updateManual': 'New version — click to download',
@@ -172,8 +205,11 @@ export default {
   'notify.updateTitle': 'Stock Peek v{v} update',
   'notify.updateInstall': 'Click to update and restart now.',
   'notify.updateDownload': 'Click to open the download page.',
-  'ai.generate': 'Generate report (uses 1)',
-  'ai.unsupportedMarket': 'Market not supported for reports',
+  'ai.betaHint':
+    'Operator beta: only the selected information is sent to the server to build a report from filing titles and dates. No payment or credits are charged.',
+  'ai.privacyBeta':
+    'Only checked information is included. The same content as the preview is sent to the analysis server only when you press Generate report. Activity edits do not represent actual trades.',
+  'ai.generate': 'Generate report with this data',
   'ai.reports': 'Recent reports',
   'ai.openReport': 'View',
   'ai.savePdf': 'Save PDF',
@@ -202,25 +238,23 @@ export default {
   'report.level.filing-metadata': 'Filing title and date only (contents not reviewed)',
   'report.disclaimer':
     'This document summarizes information to support your own research. It is not investment advice or an instruction to buy or sell. Filing or article titles do not verify their contents. Check each source and timestamp in the original.',
+  'error.ERR_ANALYSIS_UNAVAILABLE': 'Report generation is not available in this version',
   'error.ERR_ANALYSIS_MARKET': 'Reports support Korean and US stocks only',
   'error.ERR_ANALYSIS_TOO_LARGE':
     'Too much data to send. Exclude activity history or select fewer stocks',
+  'error.ERR_ANALYSIS_TIMEOUT': 'Report generation timed out. Please try again later',
+  'error.ERR_ANALYSIS_NETWORK': 'Could not reach the analysis server',
   'error.ERR_ANALYSIS_DISABLED': 'Report generation is turned off on the server',
+  'error.ERR_UNAUTHORIZED': 'The beta access token is invalid',
   'error.ERR_ANALYSIS_DAILY_LIMIT': "Today's generation limit has been reached",
   'error.ERR_ANALYSIS_NO_COVERAGE': 'Could not get filing data for the selected stocks',
   'error.ERR_ANALYSIS_REQUEST': 'The request format is invalid',
   'error.ERR_ANALYSIS_RESPONSE': 'The server response failed verification, so no report was saved',
   'error.ERR_ANALYSIS_FAILED': 'Could not generate the report',
-  'error.ERR_ANALYSIS_BUSY': 'The service is busy. Please try again later',
+  'error.ERR_ANALYSIS_BUSY': 'A report is already being generated',
   'error.ERR_REPORT_NOT_FOUND': 'Report not found',
   'error.ERR_REPORT_ARCHIVE': 'Could not read saved reports',
   'error.ERR_REPORT_PDF': 'Could not create the PDF',
-  'ai.proHint':
-    'Only the selected information is sent to build a report from filing titles and dates. Each report uses 1 credit; failed reports are not charged.',
-  'ai.privacyPro':
-    'Only checked information is included. The preview content is sent to the analysis server only when you press Generate, and quantities/average prices are not stored on the server. Activity edits do not represent actual trades.',
-  'ai.noCredits': 'No reports left. Top up and try again.',
-  'ai.reportsPaused': 'Report generation is paused. Please try again later.',
   'pro.title': 'Pro account',
   'pro.emailPlaceholder': 'E-mail address',
   'pro.codePlaceholder': '6-digit code',
@@ -253,5 +287,91 @@ export default {
   'pro.link': 'Link e-mail (optional)',
   'pro.recover': 'Restore account by e-mail',
   'pro.linked': 'Linked to {v}',
-  'pro.accountId': 'Account number (for support): {v}'
+  'pro.accountId': 'Account number (for support): {v}',
+  'pro.device': 'Create device account',
+  'pro.betaHint': 'Use your account ID to receive beta credits.',
+  'pro.charge':
+    'I agree to spend one credit per server-generated report, up to {n}. No charge for no new filings or failed generation.',
+  'trial.description':
+    'Compare your selected perspective with DART and SEC filings, find related news and similar companies on the web, and create a PDF per stock. AI-generated information is not investment advice.',
+  'trial.sample': 'View sample report',
+  'trial.activation': 'Activate beta access',
+  'trial.activationHint':
+    'Enter an invitation issued by the operator. The device credential is stored in the operating system’s secure storage.',
+  'trial.storageError':
+    'Secure storage is unavailable on this device, so activation is unavailable.',
+  'trial.invite': 'Invitation code',
+  'trial.activate': 'Activate this device',
+  'trial.activated': 'This device is activated.',
+  'trial.noMemo': 'No saved perspective memo',
+  'trial.privacy':
+    'The selected stock, one memo version, language, and previous check time are sent to the analysis server. The AI provider processes the memo and public filings. Quantity, average cost, older memos, and activity stay on this device.',
+  'trial.consent': 'I agree to send the information above for external analysis and AI processing.',
+  'trial.generate': 'Check {n} stocks',
+  'trial.progress': 'Check progress and results',
+  'trial.state.waiting': 'Waiting',
+  'trial.state.checking': 'Checking filings and perspective',
+  'trial.state.rendering': 'Checking the one-page PDF layout',
+  'trial.state.generated': 'Report saved',
+  'trial.state.partial': 'Report saved with incomplete coverage',
+  'trial.state.no_new': 'No new filings; no report created',
+  'trial.state.failed': 'Check failed',
+  'trial.deleteConfirm': 'Delete this report from this device?',
+  'trial.applyRevision': 'Apply suggested revision to my memo',
+  'trial.applyConfirm':
+    'Save the suggestion as a new perspective version? Existing versions will be kept.',
+  'trial.revisionSaved': 'The suggestion was saved as a new memo version.',
+  'trial.abandon': 'Reset previous request state',
+  'trial.abandonConfirm':
+    'The previous request may have completed. Starting again after a reset can duplicate external processing costs. Reset it?',
+  'trial.pendingCleared': 'Previous request state reset.',
+  'trial.resetCheckpoint': 'Reset check date',
+  'trial.resetConfirm':
+    'Reset this stock’s check date? The next check will start from the last 90 days; existing reports stay.',
+  'trial.checkpointReset': 'The next check will start from the last 90 days.',
+  'trial.newResults': 'New AI reports are available',
+  'view.used': 'Editing a version already checked saves a new version.',
+  'view.reportReason': '{v} report revision',
+  'ai.stockLimit': 'Select up to four supported Korean or US stocks.',
+  'ai.unsupportedMarket': 'This market or stock is not supported',
+  'error.ERR_TRIAL_ACTIVATION': 'Activate this device with an invitation first.',
+  'error.ERR_TRIAL_INVITE': 'The invitation is invalid or expired.',
+  'error.ERR_TRIAL_AUTH':
+    'Access is unauthorized or expired. Ask the operator for a new invitation.',
+  'error.ERR_TRIAL_UNAVAILABLE':
+    'The analysis service is unavailable. Check operator configuration.',
+  'error.ERR_TRIAL_LIMIT': 'The current usage limit has been reached.',
+  'error.ERR_TRIAL_NETWORK': 'Could not connect. Retry the same request.',
+  'error.ERR_TRIAL_TIMEOUT': 'The request timed out. Retry the same request.',
+  'error.ERR_TRIAL_RESPONSE': 'The response could not be verified; no report was saved.',
+  'error.ERR_TRIAL_COVERAGE':
+    'Filings could not be retrieved or verified. This does not mean there are no new filings.',
+  'error.ERR_TRIAL_GENERATION': 'A reliable report could not be generated.',
+  'error.ERR_TRIAL_PERIOD':
+    'The check date is outside the supported range. Reset it and select again.',
+  'error.ERR_TRIAL_ADVICE': 'Memos requesting trade recommendations cannot be checked.',
+  'error.ERR_TRIAL_PENDING': 'The previous request is being resolved. Retry the same request.',
+  'error.ERR_TRIAL_PENDING_OTHER':
+    'A previous request is pending. Retry the same version or verify and reset its state.',
+  'error.ERR_TRIAL_PENDING_EXPIRED':
+    'The safe retry period has expired. Check for duplicate processing before resetting.',
+  'error.ERR_TRIAL_BUSY': 'Another check is in progress.',
+  'error.ERR_TRIAL_PAGE_LIMIT':
+    'The report could not fit on one page. It was not saved because key content was preserved.',
+  'error.ERR_TRIAL_PDF': 'The PDF page count could not be verified.',
+  'error.ERR_TRIAL_MEMO_CHANGED': 'The selected memo changed. Review it and consent again.',
+  'error.ERR_TRIAL_SELECTION': 'Check the stock selection or memo version.',
+  'error.ERR_TRIAL_CONSENT': 'Consent is required before checking.',
+  'error.ERR_TRIAL_STATE': 'Local check state could not be read or saved.',
+  'error.ERR_TRIAL_SAMPLE': 'The sample PDF could not be opened.',
+  'error.ERR_TRIAL_STORAGE': 'Secure storage is unavailable.',
+  'error.ERR_TRIAL_FAILED': 'The report could not be created.',
+  'error.ERR_TRIAL_REQUEST': 'The request could not be validated.',
+  'error.ERR_TRIAL_VERSION': 'The memo version could not be verified.',
+  'trial.revisionUnchanged':
+    'The suggestion already matches the latest memo; no version was added.',
+  'trial.resetSession': 'Clear this device’s access',
+  'trial.resetSessionConfirm':
+    'Clear access on this device? You may need a new invitation to use it again.',
+  'trial.sessionReset': 'Device access cleared.'
 }

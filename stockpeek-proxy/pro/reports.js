@@ -39,6 +39,8 @@ function canonical(value) {
 }
 
 function replay(job) {
+  if (job.status === 'succeeded' && !job.result_json)
+    throw new ApiError(409, 'ERR_REPORT_ALREADY_PROCESSED')
   if (job.status === 'succeeded')
     return json({ ok: true, replayed: true, result: JSON.parse(job.result_json) })
   if (job.status === 'processing') throw new ApiError(409, 'ERR_ANALYSIS_IN_PROGRESS')

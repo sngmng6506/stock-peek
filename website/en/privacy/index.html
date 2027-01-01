@@ -61,7 +61,7 @@
         "name": "Stock Peek Privacy and Data Handling",
         "description": "Local storage, network requests, and optional data transmission for Stock Peek.",
         "inLanguage": "en",
-        "dateModified": "2026-11-08",
+        "dateModified": "2026-12-31",
         "isPartOf": { "@id": "https://stock-peek.com/#website" },
         "about": { "@id": "https://stock-peek.com/#software" }
       },
@@ -116,6 +116,18 @@
     <section>
       <h2>Network requests for quotes</h2>
       <p>The app requests public market data directly from Naver Finance or Yahoo Finance. It does not sign in to a brokerage account or submit orders.</p>
+    </section>
+
+    <section>
+      <h2>Anonymous usage statistics</h2>
+      <p>To learn how much the app is used, it downloads 1-byte files hosted on GitHub, and only the number of downloads per file is counted. The file names distinguish only the following:</p>
+      <ul>
+        <li>Operating system (Windows or Mac): once a day</li>
+        <li>Length-of-use range (under 1 week, 1–4 weeks, 4 weeks or more, or in use before counting began) and app language: once a week</li>
+        <li>Use in the current month: once a month</li>
+      </ul>
+      <p>Stocks, holdings, activity history and device identifiers are never sent. The date you first used the app stays on this PC. As with any file download, GitHub receives your IP address, but Stock Peek cannot see it.</p>
+      <p>You can turn this off at any time under “Anonymous usage stats” in the app settings. Update checks contact GitHub separately.</p>
     </section>
 
 

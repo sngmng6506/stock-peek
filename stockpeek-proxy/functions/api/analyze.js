@@ -24,7 +24,7 @@ function fixedTimeEqual(a, b) {
   return diff === 0
 }
 
-async function authenticate(request, env) {
+export async function authenticate(request, env) {
   const token = env.ANALYSIS_TEST_TOKEN
   if (typeof token !== 'string' || token.length < 32) return null
   const match = /^Bearer ([A-Za-z0-9_\-.]{32,256})$/.exec(

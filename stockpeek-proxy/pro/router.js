@@ -3,6 +3,7 @@
 import { ApiError, db, fail, flag, json } from './util.js'
 import { createDeviceSession, logout, requestCode, requireUser, verifyCode } from './auth.js'
 import { adminCredits, balance, reconcileStaleJobs } from './credits.js'
+import { createProReport, v3Enabled } from './reportV3.js'
 import { createReport } from './reports.js'
 import {
   checkoutPage,
@@ -18,6 +19,7 @@ const ROUTES = {
       ok: true,
       // PRO_PUBLIC shows Pro in released apps; PRO_ENABLED alone opens the API for a closed beta.
       pro: flag(env, 'PRO_ENABLED') && flag(env, 'PRO_PUBLIC'),
+      ...(v3Enabled(env) ? { reportsV3: true } : {}),
       reports: flag(env, 'PRO_REPORTS_ENABLED'),
       payments: flag(env, 'PAYMENTS_ENABLED'),
       pack: creditPack(env)
@@ -30,6 +32,18 @@ const ROUTES = {
     const user = await requireUser(request, env, deps)
     const database = db(env)
     await reconcileStaleJobs(database, user.id, deps.now)
+    if (v3Enabled(env)) {
+      await database
+        .prepare(
+          "UPDATE report_requests SET state='unknown',updated_at=? WHERE subject_hash=? AND state='running' AND updated_at<?"
+        )
+        .bind(
+          new Date(deps.now).toISOString(),
+          'pro:' + user.id,
+          new Date(deps.now - 900000).toISOString()
+        )
+        .run()
+    }
     // id is shown in the app as a support number (beta grants, refunds); it grants nothing.
     return json({
       ok: true,
@@ -38,6 +52,7 @@ const ROUTES = {
       credits: await balance(database, user.id)
     })
   },
+  'POST /v1/reports/v3': createProReport,
   'POST /v1/reports': (request, env, deps) => createReport(request, env, deps),
   'POST /v1/credits/checkout': (request, env, deps) => createCheckout(request, env, deps),
   'POST /v1/admin/credits': (request, env, deps) => adminCredits(request, env, deps)
@@ -73,7 +88,7 @@ export async function handlePro(request, env, deps = {}) {
     return await route(request, env, options)
   } catch (error) {
     if (error instanceof ApiError) return fail(error.status, error.message)
-    console.error('pro api error', error?.message)
+    console.error('pro api error')
     return fail(500, 'ERR_INTERNAL')
   }
 }

@@ -5,13 +5,6 @@ name: Beta build (Windows)
 # 결과: Actions 실행 화면 하단 Artifacts의 stock-peek-beta-win (7일 보관).
 on:
   workflow_dispatch:
-  push:
-    branches: [feat/p6-pro-auth-credits]
-    paths:
-      - 'src/**'
-      - 'package*.json'
-      - 'electron-builder.yml'
-      - '.github/workflows/beta-build.yml'
 
 permissions:
   contents: read

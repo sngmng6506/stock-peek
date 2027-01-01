@@ -57,10 +57,21 @@ export default function ProAccount({ pro, onChange, busy, setBusy }) {
   return (
     <div className="ai-section">
       <strong>{t('pro.title')}</strong>
+      {!pro.reports && <p className="ai-hint">{t('error.ERR_ANALYSIS_DISABLED')}</p>}
       <p className="ai-hint">
         {account && !account.credits ? t('pro.creditsUnknown') : t('pro.credits', { n: available })}
       </p>
       <div className="ai-report-actions">
+        {!account && (
+          <button
+            type="button"
+            className="ai-secondary"
+            disabled={busy}
+            onClick={() => run(async () => onChange(await window.api.createProDevice()))}
+          >
+            {t('pro.device')}
+          </button>
+        )}
         {pro.payments && (
           <button className="ai-secondary" type="button" disabled={busy} onClick={topUp}>
             {t('pro.topUp', { n: pro.pack.credits, v: price })}
@@ -85,7 +96,9 @@ export default function ProAccount({ pro, onChange, busy, setBusy }) {
         </p>
       ) : (
         <>
-          <p className="ai-hint">{t(account ? 'pro.linkHint' : 'pro.recoverHint')}</p>
+          <p className="ai-hint">
+            {account ? t('pro.linkHint') : pro.payments ? t('pro.recoverHint') : t('pro.betaHint')}
+          </p>
           {!linking ? (
             <button className="ai-link" type="button" onClick={() => setLinking(true)}>
               {t(account ? 'pro.link' : 'pro.recover')}

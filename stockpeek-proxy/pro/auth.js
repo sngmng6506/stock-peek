@@ -52,11 +52,6 @@ function pepper(env) {
 }
 
 async function sendCodeMail(env, fetchImpl, email, code, locale) {
-  if (env.MAIL_MODE === 'log') {
-    // Local wrangler dev only: never enable on the deployed Worker.
-    console.log(`[dev] sign-in code for ${email}: ${code}`)
-    return
-  }
   if (!env.RESEND_API_KEY || !env.MAIL_FROM) throw new ApiError(503, 'ERR_MAIL_CONFIG')
   const [subject, body] = MAIL_TEXT[locale] || MAIL_TEXT.en
   const text = body.replace('{code}', code)
@@ -197,27 +192,34 @@ async function revokeBearer(database, request, at) {
 }
 
 async function mergeDeviceBalance(database, fromId, toId, at) {
-  const row = await database
-    .prepare('SELECT COALESCE(SUM(amount), 0) AS available FROM credit_ledger WHERE user_id = ?')
-    .bind(fromId)
-    .first()
-  const amount = Number(row?.available || 0)
-  if (amount <= 0) return
-  // Paired adjustments with unique refs: applied at most once, in one transaction.
-  await database.batch([
+  // Snapshot the balance inside the same D1 transaction as the transfer.
+  // Pending reports must settle on their original device before a transfer.
+  const debit = crypto.randomUUID()
+  const [check] = await database.batch([
     database
       .prepare(
-        `INSERT INTO credit_ledger (id, user_id, kind, amount, ref, note, created_at)
-         VALUES (?, ?, 'adjust', ?, ?, 'merged into e-mail account', ?)`
+        `SELECT 1 AS pending FROM credit_ledger r WHERE r.user_id=? AND r.kind='reserve'
+    AND NOT EXISTS (SELECT 1 FROM credit_ledger s WHERE s.ref=r.ref AND s.kind IN ('release','use')) LIMIT 1`
       )
-      .bind(crypto.randomUUID(), fromId, -amount, 'merge-out:' + fromId, at),
+      .bind(fromId),
     database
       .prepare(
-        `INSERT INTO credit_ledger (id, user_id, kind, amount, ref, note, created_at)
-         VALUES (?, ?, 'adjust', ?, ?, 'merged from device account', ?)`
+        `INSERT INTO credit_ledger (id,user_id,kind,amount,ref,note,created_at)
+      SELECT ?, ?, 'adjust', -SUM(amount), ?, 'merged into e-mail account', ?
+      FROM credit_ledger WHERE user_id=? HAVING SUM(amount)>0 AND NOT EXISTS (
+       SELECT 1 FROM credit_ledger r WHERE r.user_id=? AND r.kind='reserve'
+       AND NOT EXISTS (SELECT 1 FROM credit_ledger s WHERE s.ref=r.ref AND s.kind IN ('release','use')))`
       )
-      .bind(crypto.randomUUID(), toId, amount, 'merge-in:' + fromId, at)
+      .bind(debit, fromId, 'merge-out:' + fromId, at, fromId, fromId),
+    database
+      .prepare(
+        `INSERT INTO credit_ledger (id,user_id,kind,amount,ref,note,created_at)
+      SELECT ?, ?, 'adjust', -amount, ?, 'merged from device account', ?
+      FROM credit_ledger WHERE id=?`
+      )
+      .bind(crypto.randomUUID(), toId, 'merge-in:' + fromId, at, debit)
   ])
+  if (check.results?.length) throw new ApiError(409, 'ERR_ANALYSIS_IN_PROGRESS')
 }
 
 // No sign-in: one anonymous account per installation. Paid credits only, so new accounts

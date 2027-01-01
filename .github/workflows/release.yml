@@ -1,21 +1,7 @@
 name: Release
 
+# 수동 배포: Actions → Release → Run workflow. main에 합쳐도 배포되지 않음
 on:
-  push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'data/**'
-      - 'resources/**'
-      - 'build/**'
-      - 'package.json'
-      - 'package-lock.json'
-      - 'electron-builder.yml'
-      - 'electron.vite.config.*'
-      - 'eslint.config.*'
-      - 'scripts/prepare-release.mjs'
-      - '.gitattributes'
-      - '.github/workflows/release.yml'
   workflow_dispatch:
 
 concurrency:
@@ -24,6 +10,10 @@ concurrency:
 
 permissions:
   contents: write
+
+# 익명 사용 통계용 1바이트 파일. src/shared/usagePing.js의 PING_ASSETS와 같아야 함 (테스트로 확인)
+env:
+  PING_ASSETS: ping-win ping-mac ping-week-new ping-week-1w ping-week-4w ping-week-before ping-lang-ko ping-lang-en ping-lang-ja ping-lang-ar ping-month
 
 jobs:
   build-win:
@@ -100,11 +90,11 @@ jobs:
           fi
           if ! git push --atomic origin HEAD:main "refs/tags/$RELEASE_TAG"; then
             # main moved during the build. If the new commits touch no app files (website,
-            # docs), rebase the version commit onto them and retry. Otherwise stop: the
-            # queued run triggered by those commits builds the newer source.
+            # docs), rebase the version commit onto them and retry. Otherwise stop:
+            # run the workflow again to build the newer source.
             git fetch origin main
             if git diff --name-only "$built" origin/main | grep -Eq '^(src/|data/|resources/|build/|package(-lock)?\.json$|electron-builder\.yml$|electron\.vite\.config\.|eslint\.config\.|scripts/prepare-release\.mjs$|\.gitattributes$|\.github/workflows/release\.yml$)'; then
-              echo "App files changed on main during the build; leaving this release to the newer run."
+              echo "App files changed on main during the build; run the Release workflow again."
               exit 1
             fi
             # Rebuild the version commit on top of the new main (no rebase, so website
@@ -131,10 +121,13 @@ jobs:
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" --verify-tag --draft --title "$RELEASE_TAG" --generate-notes
           fi
-          # 하루 사용자 수 집계용 1바이트 파일 (앱이 하루 한 번 받음, download-badge.yml이 집계)
-          printf '1' > dist/ping-win
-          printf '1' > dist/ping-mac
-          gh release upload "$RELEASE_TAG" dist/stock-peek-setup.exe dist/stock-peek-setup.exe.blockmap dist/latest.yml dist/SHA256SUMS.txt dist/ping-win dist/ping-mac --clobber
+          # 앱이 하루·한 주·한 달에 한 번 받는 1바이트 파일 (download-badge.yml이 집계)
+          pings=()
+          for name in $PING_ASSETS; do
+            printf '1' > "dist/$name"
+            pings+=("dist/$name")
+          done
+          gh release upload "$RELEASE_TAG" dist/stock-peek-setup.exe dist/stock-peek-setup.exe.blockmap dist/latest.yml dist/SHA256SUMS.txt "${pings[@]}" --clobber
 
   # Mac: ad-hoc 서명(공증 없음). Windows 자산이 담긴 비공개 초안에 Mac 자산 추가.
   # latest-mac.yml은 앱의 새 버전 알림용 (Mac은 자동 설치 없이 다운로드 페이지 안내)
@@ -186,7 +179,7 @@ jobs:
         run: |
           set -euo pipefail
           names=$(gh release view "$RELEASE_TAG" --json assets --jq '.assets[].name')
-          for required in stock-peek-setup.exe latest.yml ping-win ping-mac stock-peek-mac.dmg stock-peek-mac.zip latest-mac.yml; do
+          for required in stock-peek-setup.exe latest.yml $PING_ASSETS stock-peek-mac.dmg stock-peek-mac.zip latest-mac.yml; do
             grep -Fxq "$required" <<< "$names" || { echo "Missing asset: $required"; exit 1; }
           done
           gh release edit "$RELEASE_TAG" --draft=false --latest

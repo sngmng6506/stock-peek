@@ -53,7 +53,8 @@ export function createD1() {
       db.exec('BEGIN')
       try {
         const out = []
-        for (const s of statements) out.push(await s.run())
+        for (const s of statements)
+          out.push(/^\s*SELECT/i.test(s.sql) ? await s.all() : await s.run())
         db.exec('COMMIT')
         return out
       } catch (error) {

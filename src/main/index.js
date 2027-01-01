@@ -11,7 +11,7 @@ import {
   Tray
 } from 'electron'
 import { join } from 'path'
-import { writeFile } from 'node:fs/promises'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { PANEL_BASE_WIDTH } from '../shared/panelSize.js'
 import { panelGeometry, resizedPanelGeometry } from './panelGeometry.js'
 import { electronApp, is } from '@electron-toolkit/utils'
@@ -35,6 +35,7 @@ import {
   removeItem,
   reorderWatchlist,
   updateHolding,
+  mergeItems,
   getActivitySummary,
   exportActivity,
   clearActivity,
@@ -42,14 +43,23 @@ import {
 } from './watchlist.js'
 import { getProvider } from './markets/index.js'
 import { alerts } from './alertStore.js'
-import { thesis } from './thesisStore.js'
-import { buildPersonalizedPreview } from '../shared/personalizedPreview.js'
-import { normalizeThesis } from '../shared/thesisModel.js'
-import { ANALYSIS_MARKETS } from '../shared/reportClient.js'
+import { views } from './viewStore.js'
+import { BACKUP_MAX_BYTES, createBackup, parseBackup } from '../shared/backup.js'
+import { renderReportHtml } from '../shared/reportHtml.js'
+import { trialConfigFromEnv } from '../shared/trialClient.js'
+import { trialReportHtml, canTrialStock } from '../shared/trialLocal.js'
+import { countPdfPages } from '../shared/trialPdf.js'
+import { versionDay } from '../shared/viewNotes.js'
 import { apiOriginFromEnv, createProClient, isCheckoutUrl } from '../shared/proClient.js'
 import { getSession, setSession, clearSession } from './proSession.js'
-import { randomUUID } from 'node:crypto'
-import { renderReportHtml } from '../shared/reportHtml.js'
+import { trialState, accountState } from './trialStateStore.js'
+import {
+  activateTrialInvite,
+  getTrialAccess,
+  resetTrialSession,
+  trialSessionStatus
+} from './trialSessionStore.js'
+import { createTrialRunner } from './trialRun.js'
 import { reports } from './reportStore.js'
 import { openReportViewer, printReportPdf } from './reportWindow.js'
 import { eFetch } from './markets/http.js'
@@ -60,11 +70,15 @@ import {
   setDockPosition,
   getLanguage,
   setLanguage,
-  getLastPingDate,
-  setLastPingDate,
+  isUsageStatsEnabled,
+  setUsageStatsEnabled,
+  getSentPings,
+  markPingSent,
+  ensureFirstSeen,
   getPanelSize,
   setPanelSize
 } from './preferences.js'
+import { createUsagePing, localDateKey } from '../shared/usagePing.js'
 import electronUpdater from 'electron-updater'
 import { detectLanguage, getLanguageInfo } from '../shared/languages.js'
 import { translate } from '../shared/i18n/index.js'
@@ -112,24 +126,24 @@ const UPDATE_CHECK_INTERVAL = 60 * 60 * 1000
 const UPDATE_CHECK_ON_OPEN_GAP = 15 * 60 * 1000
 let lastUpdateCheck = 0
 
-// 하루 사용자 수 집계: 하루 한 번 최신 릴리즈의 1바이트 파일(ping-win/ping-mac)을 받음.
-// 식별자·사용 정보는 보내지 않음. GitHub 다운로드 수의 하루 증가분 = 그날 사용자 수 (download-badge.yml)
-const PING_URL = `https://github.com/sngmng6506/stock-peek/releases/latest/download/ping-${IS_MAC ? 'mac' : 'win'}`
+// 익명 사용 통계: 최신 릴리즈의 1바이트 파일을 받음 (종류·주기는 shared/usagePing.js).
+// 식별자는 보내지 않음. GitHub 다운로드 수의 증가분을 download-badge.yml이 집계
+const PING_BASE_URL = 'https://github.com/sngmng6506/stock-peek/releases/latest/download/'
 
-async function dailyPing() {
-  if (is.dev) return
-  const today = new Date().toISOString().slice(0, 10)
-  if (getLastPingDate() === today) return
-  try {
-    const res = await eFetch(PING_URL, { cache: 'no-store' })
-    if (res.ok) setLastPingDate(today)
-  } catch {
-    // 오프라인·사내망 차단 등은 조용히 넘어가고 다음 확인 때 다시 시도
-  }
-}
+const usagePing = createUsagePing({
+  isEnabled: () => !is.dev && isUsageStatsEnabled(),
+  getState: () => ({
+    sent: getSentPings(),
+    firstSeen: ensureFirstSeen(localDateKey(new Date())),
+    platform: IS_MAC ? 'mac' : 'win',
+    lang: resolveLanguage()
+  }),
+  markSent: markPingSent,
+  send: async (asset) => (await eFetch(PING_BASE_URL + asset, { cache: 'no-store' })).ok
+})
 
 function checkForUpdates() {
-  dailyPing()
+  usagePing()
   if (is.dev || updateReady) return
   lastUpdateCheck = Date.now()
   autoUpdater.checkForUpdates().catch(() => {})
@@ -147,65 +161,66 @@ function resolveLanguage() {
 
 const t = (key, vars) => translate(resolveLanguage(), key, vars)
 
-// Pro (accounts, credits, paid reports): Windows only. STOCKPEEK_PRO=1 shows it before the
-// server publishes it (closed beta); STOCKPEEK_API_URL points at a local `wrangler dev`.
-const PRO_PLATFORM = process.platform === 'win32' || process.env.STOCKPEEK_PRO_ANY_OS === '1'
-const PRO_FORCED = process.env.STOCKPEEK_PRO === '1'
+// Report activation is per installation. Only main may read the OS-protected
+// device token; the renderer sees a status, never a credential.
+
+// Closed beta only. The legacy trial remains the default; never silently
+// transfer a trial request to a credit-backed endpoint.
+const proMode = process.platform === 'win32' && process.env.STOCKPEEK_PRO === '1'
 const proOrigin = apiOriginFromEnv(process.env)
 const pro = createProClient({
   fetchImpl: eFetch,
   origin: proOrigin,
   getToken: () => getSession()?.token || null
 })
-let analysisInFlight = false
-
-// Accounts are created lazily on the first paid action, so merely opening the dialog
-// never registers anything on the server.
+let proAccountId = null
+const currentState = () => (proMode ? accountState(proOrigin, proAccountId) : trialState)
 async function ensureSession() {
-  if (getSession()) return
-  setSession(await pro.device())
+  if (!getSession()) setSession(await pro.device())
 }
-
 async function proStatus() {
-  if (!PRO_PLATFORM) return { available: false }
-  let config
-  try {
-    config = await pro.config()
-  } catch {
-    return { available: false, offline: true }
+  if (!proMode) return null
+  const token = getSession()?.token
+  const config = await pro.config()
+  if (token !== getSession()?.token) throw new Error('ERR_SESSION_INVALID')
+  let account = null
+  if (getSession()) {
+    try {
+      account = await pro.me()
+    } catch (error) {
+      if (error.message === 'ERR_SESSION_INVALID' && token === getSession()?.token) clearSession()
+      else throw error
+    }
   }
-  if (!config.pro && !PRO_FORCED) return { available: false }
-  const status = {
-    available: true,
-    payments: config.payments,
-    reports: config.reports,
-    pack: config.pack,
-    markets: ANALYSIS_MARKETS,
-    account: null
-  }
-  if (!getSession()) return status
-  try {
-    status.account = await pro.me()
-  } catch (error) {
-    if (error.message === 'ERR_SESSION_INVALID') clearSession()
-    else status.account = { email: getSession().email, credits: null }
-  }
-  return status
+  if (account && token !== getSession()?.token) throw new Error('ERR_SESSION_INVALID')
+  proAccountId = account?.id || null
+  return { ...config, account }
 }
+const trialConfig = trialConfigFromEnv(process.env)
+const trialRunner = createTrialRunner({
+  getItems,
+  views,
+  getHistory: () => exportActivity().activityHistory,
+  reports,
+  state: trialState,
+  getState: currentState,
+  printPdf: printReportPdf,
+  fetchImpl: eFetch,
+  getConfig: () =>
+    proMode
+      ? { endpoint: proOrigin + '/v1/reports/v3', pro: true, accountId: proAccountId }
+      : trialConfig,
+  getAccess: (config) => (config.pro ? getSession()?.token : getTrialAccess(config)),
+  notify: (progress) => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
+      mainWindow.webContents.send('ai:trial-progress', progress)
+  }
+})
 
-function buildAiPreview(options) {
-  const watchlist = getItems()
-  const currentThesis = options?.includeThesis
-    ? options.thesisDraft
-      ? normalizeThesis(options.thesisDraft)
-      : thesis.get()
-    : null
-  // Touch history only if explicitly requested.
-  const history = options?.includeHistory ? exportActivity().activityHistory : null
-  return buildPersonalizedPreview(watchlist, history, currentThesis, {
-    ...options,
-    locale: resolveLanguage()
-  })
+function reportHtml(report) {
+  return report.schemaVersion === 3
+    ? trialReportHtml(report)
+    : renderReportHtml(report, { lang: resolveLanguage() })
 }
 
 function downloadPageUrl() {
@@ -895,6 +910,7 @@ app.whenReady().then(() => {
 
   ipcMain.handle('settings:get', () => ({
     autoStart: app.getLoginItemSettings().openAtLogin,
+    usageStats: isUsageStatsEnabled(),
     version: app.getVersion()
   }))
   ipcMain.handle('settings:set-autostart', (_e, enabled) => {
@@ -902,49 +918,69 @@ app.whenReady().then(() => {
     refreshTrayMenu()
     return app.getLoginItemSettings().openAtLogin
   })
+  ipcMain.handle('settings:set-usage-stats', (_e, enabled) => {
+    setUsageStatsEnabled(!!enabled)
+    return isUsageStatsEnabled()
+  })
   ipcMain.on('shell:open-external', (_e, url) => {
     if (typeof url === 'string' && /^(https?:\/\/|mailto:)/.test(url)) {
       shell.openExternal(url)
     }
   })
 
-  // Activity history stays on-device. Export is an explicit local save action.
-  ipcMain.handle('ai:get-context', () => ({
-    stocks: getItems().map(({ market, symbol }) => ({ market, symbol })),
-    thesis: thesis.get()
-  }))
-  ipcMain.handle('ai:get-thesis', () => thesis.get())
-  ipcMain.handle('ai:save-thesis', (_event, value) => thesis.save(value))
-  // Local preview only. Does not contact a server, LLM or payment provider.
-  ipcMain.handle('ai:preview', (_event, options) => buildAiPreview(options))
-  ipcMain.handle('pro:get-status', () => proStatus())
-  ipcMain.handle('pro:request-code', async (_event, email) => {
+  // The renderer receives only the memo versions and stock keys needed for
+  // selection. Holdings and prior notes are read and rendered only in main.
+
+  let accountBusy = false
+  function registerPro(channel, handler) {
+    ipcMain.handle(channel, async (...args) => {
+      if (!proMode) throw new Error('ERR_PRO_DISABLED')
+      if (accountBusy || trialRunner.status().running) throw new Error('ERR_TRIAL_BUSY')
+      accountBusy = true
+      try {
+        return await handler(...args)
+      } catch (e) {
+        throw codedError(e, 'ERR_PRO_FAILED')
+      } finally {
+        accountBusy = false
+      }
+    })
+  }
+  registerPro('pro:device', async () => {
+    await ensureSession()
+    return proStatus()
+  })
+  registerPro('pro:get-status', () => proStatus())
+  registerPro('pro:request-code', async (_event, email) => {
     try {
       await pro.requestCode(String(email || ''), resolveLanguage())
     } catch (error) {
       throw codedError(error, 'ERR_PRO_FAILED')
     }
   })
-  ipcMain.handle('pro:verify-code', async (_event, { email, code } = {}) => {
+  registerPro('pro:verify-code', async (_event, { email, code } = {}) => {
     try {
+      proAccountId = null
       setSession(await pro.verifyCode(String(email || ''), String(code || '')))
     } catch (error) {
       throw codedError(error, 'ERR_PRO_FAILED')
     }
     return proStatus()
   })
-  ipcMain.handle('pro:logout', async () => {
+  registerPro('pro:logout', async () => {
     try {
       await pro.logout()
     } catch {
       // The local session is dropped even when the server is unreachable.
     }
     clearSession()
+    proAccountId = null
     return proStatus()
   })
-  ipcMain.handle('pro:checkout', async () => {
+  registerPro('pro:checkout', async () => {
     let url
     try {
+      if (!(await proStatus()).payments) throw new Error('ERR_PAYMENTS_DISABLED')
       await ensureSession()
       ;({ url } = await pro.checkout())
     } catch (error) {
@@ -955,45 +991,73 @@ app.whenReady().then(() => {
     await shell.openExternal(url)
     return { status: 'opened' }
   })
-  ipcMain.handle('ai:create-report', async (_event, options) => {
-    if (!PRO_PLATFORM) throw new Error('ERR_PRO_DISABLED')
-    if (analysisInFlight) throw new Error('ERR_ANALYSIS_IN_PROGRESS')
-    // Rebuilt in main from local stores: the renderer cannot add fields to the upload.
-    const { request } = buildAiPreview(options)
-    const key = randomUUID()
-    analysisInFlight = true
+
+  ipcMain.handle('ai:get-context', async () => {
+    const status = proMode ? await proStatus().catch(() => ({ offline: true })) : null
+    return {
+      pro: status,
+      stocks: getItems().map(({ market, symbol }) => ({
+        market,
+        symbol,
+        supported: canTrialStock({ market, symbol }),
+        versions: canTrialStock({ market, symbol })
+          ? views
+              .get(market, symbol)
+              .map((v) => ({ id: v.id, text: v.text, date: versionDay(v), used: v.used === true }))
+          : []
+      })),
+      analysis: status
+        ? { active: !!(status.reports && status.account?.id) }
+        : trialSessionStatus(trialConfig),
+      progress: trialRunner.status(),
+      pendingKeys: Object.keys(currentState().get().pending),
+      checkedKeys: Object.keys(currentState().get().checked)
+    }
+  })
+  ipcMain.handle('ai:activate', (_e, invite) =>
+    activateTrialInvite({ config: trialConfig, fetchImpl: eFetch, invite })
+  )
+  ipcMain.handle('ai:get-progress', () => trialRunner.status())
+  ipcMain.handle('ai:reset-session', () => {
+    if (trialRunner.status().running || Object.keys(trialState.get().pending).length)
+      throw new Error('ERR_TRIAL_PENDING_OTHER')
+    return resetTrialSession(trialConfig)
+  })
+  ipcMain.handle('ai:run', (_e, input) => {
+    if (accountBusy) throw new Error('ERR_TRIAL_BUSY')
+    if (
+      proMode &&
+      (!proAccountId || proAccountId !== input?.accountId || input?.creditConsent !== true)
+    )
+      throw new Error('ERR_TRIAL_CONSENT')
+    return trialRunner.run(input, resolveLanguage())
+  })
+  ipcMain.handle('ai:ack-results', () => trialRunner.acknowledge())
+  ipcMain.handle('ai:abandon-pending', (_e, key) => trialRunner.abandon(key))
+  ipcMain.handle('ai:reset-checkpoint', (_e, key) => trialRunner.resetCheckpoint(key))
+  ipcMain.handle('ai:open-sample', async () => {
+    const file = resourcePath('trial-sample-' + resolveLanguage() + '.pdf')
     try {
-      await ensureSession()
-      let report
-      try {
-        report = await pro.createReport(request, key)
-      } catch (error) {
-        // A dropped connection may hide a finished, charged job: retry with the same key.
-        if (error.message !== 'ERR_PRO_NETWORK') throw error
-        report = await pro.createReport(request, key)
-      }
-      const entry = reports.add(report)
-      return { id: entry.id, reports: reports.list() }
-    } catch (error) {
-      if (error.message === 'ERR_SESSION_INVALID') clearSession()
-      throw codedError(error, 'ERR_ANALYSIS_FAILED')
-    } finally {
-      analysisInFlight = false
+      await stat(file)
+      const error = await shell.openPath(file)
+      if (error) throw new Error()
+      return true
+    } catch {
+      throw new Error('ERR_TRIAL_SAMPLE')
     }
   })
   ipcMain.handle('ai:list-reports', () => reports.list())
   ipcMain.handle('ai:open-report', async (_event, id) => {
     const { report } = reports.get(id)
-    await openReportViewer(
-      renderReportHtml(report, { lang: resolveLanguage() }),
-      'Stock Peek ' + t('report.title')
-    )
+    await openReportViewer(reportHtml(report), 'Stock Peek ' + t('report.title'))
   })
   ipcMain.handle('ai:save-pdf', async (_event, id) => {
     const entry = reports.get(id)
     let data
     try {
-      data = await printReportPdf(renderReportHtml(entry.report, { lang: resolveLanguage() }))
+      data = await printReportPdf(reportHtml(entry.report))
+      if (entry.report.schemaVersion === 3 && countPdfPages(data) !== 1)
+        throw new Error('ERR_TRIAL_PAGE_LIMIT')
     } catch (error) {
       throw codedError(error, 'ERR_REPORT_PDF')
     }
@@ -1009,6 +1073,33 @@ app.whenReady().then(() => {
     } catch (error) {
       throw codedError(error, 'ERR_REPORT_PDF')
     }
+  })
+  ipcMain.handle('ai:apply-revision', (_event, id) => {
+    const entry = reports.get(id)
+    if (entry.report.schemaVersion !== 3) throw new Error('ERR_TRIAL_VERSION')
+    // Revalidate the stored report before using its suggested text.
+    reportHtml(entry.report)
+    const { stock, narrative } = entry.report
+    const revision = narrative?.view?.revision
+    if (
+      !['revise', 'reset'].includes(narrative?.view?.verdict) ||
+      !revision ||
+      !getItems().some((s) => s.market === stock.market && s.symbol === stock.symbol)
+    )
+      throw new Error('ERR_TRIAL_VERSION')
+    const day = new Intl.DateTimeFormat(getLanguageInfo(resolveLanguage()).locale, {
+      month: 'short',
+      day: 'numeric',
+      calendar: 'gregory',
+      numberingSystem: 'latn'
+    }).format(new Date(entry.createdAt))
+    const reason = Array.from(t('view.reportReason', { v: day }))
+      .slice(0, 40)
+      .join('')
+    if (views.get(stock.market, stock.symbol).at(-1)?.text === revision)
+      return { status: 'unchanged' }
+    views.saveDraft(stock.market, stock.symbol, [{ text: revision, reason }])
+    return { status: 'saved' }
   })
   ipcMain.handle('ai:delete-report', (_event, id) => reports.remove(id))
 
@@ -1029,6 +1120,61 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('activity:clear', () => clearActivity())
 
+  ipcMain.handle('views:get', (_e, { market, symbol }) => views.get(market, symbol))
+  ipcMain.handle('views:save', (_e, { market, symbol, versions }) => {
+    if (!getItems().some((i) => i.market === market && i.symbol === symbol))
+      throw new Error('ERR_NOT_FOUND')
+    return views.saveDraft(market, symbol, versions)
+  })
+
+  ipcMain.handle('backup:export', async () => {
+    const now = new Date()
+    const data = createBackup({ items: getItems(), notes: views.all(), now: now.toISOString() })
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      title: t('backup.export'),
+      defaultPath: `stock-peek-backup-${localDateKey(now)}.json`,
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (canceled || !filePath) return { status: 'cancelled' }
+    try {
+      await writeFile(filePath, JSON.stringify(data, null, 2) + '\n', 'utf8')
+      return { status: 'saved' }
+    } catch (error) {
+      throw codedError(error, 'ERR_BACKUP_SAVE')
+    }
+  })
+  ipcMain.handle('backup:import', async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(mainWindow, {
+      title: t('backup.import'),
+      properties: ['openFile'],
+      filters: [{ name: 'JSON', extensions: ['json'] }]
+    })
+    if (canceled || !filePaths?.[0]) return { status: 'cancelled' }
+    let backup
+    try {
+      if ((await stat(filePaths[0])).size > BACKUP_MAX_BYTES) throw new Error('ERR_BACKUP_FILE')
+      backup = parseBackup(await readFile(filePaths[0], 'utf8'), new Date().toISOString())
+    } catch (error) {
+      throw codedError(error, 'ERR_BACKUP_FILE')
+    }
+    // Everything is checked before the first write.
+    const saveViews = views.prepareMerge(backup.notes)
+    const { response } = await dialog.showMessageBox(mainWindow, {
+      type: 'question',
+      message: t('backup.confirm', { v: backup.items.length }),
+      detail: t('backup.confirmDetail'),
+      buttons: [t('backup.import'), t('holding.cancel')],
+      defaultId: 0,
+      cancelId: 1,
+      noLink: true
+    })
+    if (response !== 0) return { status: 'cancelled' }
+    mergeItems(backup.items)
+    saveViews()
+    refreshAll()
+    return { status: 'imported', count: backup.items.length }
+  })
+
   ipcMain.handle('watchlist:add', async (_e, { market, symbol, quantity, avgPrice }) => {
     const list = addItem(market, symbol, { quantity, avgPrice })
     refreshAll()
@@ -1041,6 +1187,7 @@ app.whenReady().then(() => {
   })
   ipcMain.handle('watchlist:remove', async (_e, { market, symbol }) => {
     const list = removeItem(market, symbol)
+    views.remove(market, symbol)
     alerts.removeStock(market, symbol)
     refreshAlertMonitoring()
     refreshAll()
@@ -1129,6 +1276,7 @@ app.whenReady().then(() => {
     console.error('autoUpdater error:', err?.message || err)
   })
   if (!is.dev) {
+    ensureFirstSeen(localDateKey(new Date()))
     checkForUpdates()
     setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL)
   }

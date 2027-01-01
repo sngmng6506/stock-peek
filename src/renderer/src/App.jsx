@@ -25,6 +25,8 @@ import WelcomeModal from './components/WelcomeModal'
 import HoldingEditModal from './components/HoldingEditModal'
 import PriceAlertModal from './components/PriceAlertModal'
 import AiAnalysisModal from './components/AiAnalysisModal'
+import { displayName } from './lib/format'
+import UpdateNotice from './components/UpdateNotice'
 import { useI18n } from './i18n'
 import { marketOrder } from '../../shared/markets.js'
 
@@ -105,6 +107,7 @@ function App() {
   const [editingHolding, setEditingHolding] = useState(null)
   const [alertStock, setAlertStock] = useState(null)
   const [showAi, setShowAi] = useState(false)
+  const [newAiResults, setNewAiResults] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const [dockEdge, setDockEdge] = useState('right')
   const [pinned, setPinned] = useState(false)
@@ -114,11 +117,20 @@ function App() {
   const panelRef = useRef(null)
   const cardsRef = useRef(null)
   const cardsInnerRef = useRef(null)
+  const noticeRef = useRef(null)
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates })
   )
+
+  useEffect(() => {
+    window.api
+      .getAiProgress()
+      .then((p) => setNewAiResults(!!p.unread))
+      .catch(() => {})
+    return window.api.onAiProgress((p) => setNewAiResults(!!p.unread))
+  }, [])
 
   useEffect(() => {
     window.api
@@ -166,7 +178,8 @@ function App() {
       const header = panel.querySelector('.panel-header')
       const headerH = header ? header.offsetHeight : 0
       const innerH = inner.offsetHeight
-      let total = headerH + innerH + cardsPadding + borderCompensation
+      const noticeH = noticeRef.current?.offsetHeight || 0
+      let total = headerH + noticeH + innerH + cardsPadding + borderCompensation
 
       const modal = panel.querySelector('.modal')
       if (modal) {
@@ -186,21 +199,35 @@ function App() {
     measure()
     const ro = new ResizeObserver(measure)
     ro.observe(inner)
+    // A modal at its height limit keeps its box size, so watch its contents too.
+    const mo = new MutationObserver(measure)
+    if (noticeRef.current) ro.observe(noticeRef.current)
     const modal = panel.querySelector('.modal')
     if (modal) {
       ro.observe(modal)
+      mo.observe(modal, { childList: true, subtree: true })
       modal.querySelectorAll('.settings-section').forEach((section) => ro.observe(section))
     }
-    return () => ro.disconnect()
+    return () => {
+      ro.disconnect()
+      mo.disconnect()
+    }
   }, [showAdd, showSettings, showWelcome, editingHolding, alertStock, showAi])
 
   const handleAdd = async (market, symbol, holding) => {
     await window.api.addStock(market, symbol, holding)
   }
 
-  const handleRemove = useCallback(async (stock) => {
-    await window.api.removeStock(stock.market, stock.symbol)
-  }, [])
+  const handleRemove = useCallback(
+    async (stock) => {
+      // Notes cannot be brought back, so ask only when there are any.
+      const notes = await window.api.getViews(stock.market, stock.symbol).catch(() => [])
+      if (notes.length && !window.confirm(t('view.removeConfirm', { v: displayName(stock, lang) })))
+        return
+      await window.api.removeStock(stock.market, stock.symbol)
+    },
+    [t, lang]
+  )
 
   const handleEditHolding = useCallback((stock) => setEditingHolding(stock), [])
   const handleAlert = useCallback((stock) => setAlertStock(stock), [])
@@ -275,12 +302,13 @@ function App() {
               <Icon name="plus" />
             </button>
             <button
-              className="icon-btn"
+              className="icon-btn ai-trigger"
               onClick={() => setShowAi(true)}
               title={t('ai.title')}
               aria-label={t('ai.title')}
             >
               <Icon name="sparkles" />
+              {newAiResults && <span className="ai-unread" aria-label={t('trial.newResults')} />}
             </button>
             <button
               className="icon-btn"
@@ -327,6 +355,10 @@ function App() {
             </button>
           </div>
         </header>
+
+        <div className="panel-notice" ref={noticeRef}>
+          <UpdateNotice />
+        </div>
 
         {showHelp && (
           <div className="help-popover">
@@ -390,7 +422,7 @@ function App() {
           />
         )}
         {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
-        {showAi && <AiAnalysisModal onClose={() => setShowAi(false)} />}
+        {showAi && <AiAnalysisModal quotes={stocks} onClose={() => setShowAi(false)} />}
         {showWelcome && <WelcomeModal onClose={() => setShowWelcome(false)} />}
         {alertStock && <PriceAlertModal stock={alertStock} onClose={() => setAlertStock(null)} />}
         {editingHolding && (

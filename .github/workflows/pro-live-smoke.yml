@@ -1,4 +1,4 @@
-name: Pro live smoke
+name: Legacy Pro v2 live smoke
 
 # 운영 Worker의 Pro API를 실제로 호출해 확인한다. 기본은 비과금:
 #   /v1/config → 기기 계정 생성 → 잔액 0 → 리포트 요청이 402로 거부(모델 호출 없음)
@@ -6,10 +6,6 @@ name: Pro live smoke
 # 같은 Idempotency-Key 재요청이 재차감 없이 재전송되는지 확인한다. 생성 비용이 실제로 발생한다.
 # 테스트 계정은 D1 users에 남는다(이메일 없음).
 on:
-  # push: registers the workflow from this branch and runs the non-billable checks once.
-  push:
-    branches: [feat/p6-pro-auth-credits]
-    paths: ['.github/workflows/pro-live-smoke.yml']
   workflow_dispatch:
     inputs:
       billable:

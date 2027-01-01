@@ -75,31 +75,15 @@ Do not paste D1 `token_hash` or private report bodies in bug reports. Investigat
 
 Latest known OpenRouter model is `anthropic/claude-sonnet-5.5`. Deployment remains operator-only; do not copy the token into Electron/website assets.
 
-## P6 Pro API (`/v1/*`, `/pay/*`) — not deployed yet
+## Pro reports on main
 
-Source: `pro/` (router, auth, credits, reports, payments) and `migrations/0002_pro_accounts.sql`. Everything is closed by default (`PRO_ENABLED=0`, `PRO_PUBLIC=0`, `PRO_REPORTS_ENABLED=0`, `PAYMENTS_ENABLED=0` in `wrangler.jsonc`). `/v1/*` never sends wildcard CORS and rejects requests with an `Origin` header; `/pay/*` are browser pages.
+Maintain the Worker, desktop and D1 migrations on main. The legacy Pro endpoint
+`/v1/reports` remains available for v2 clients. The opt-in Windows client uses
+`POST /v1/reports/v3` with a bearer session, v3 body and matching Idempotency-Key.
+`/api/report` is still the isolated operator/invite path. Do not use it for paid jobs.
 
-### One-time setup (operator)
-
-1. **Migration**: `npx wrangler d1 execute stock-peek --remote --file=migrations/0002_pro_accounts.sql` (same database as `ANALYSIS_DB`). It only creates new tables.
-2. **Secrets** (`npx wrangler secret put <NAME>` — never in `wrangler.jsonc`):
-   - `AUTH_PEPPER`: 32+ random characters. Changing it invalidates pending codes only.
-   - `ADMIN_TOKEN`: 32+ random characters, for `/v1/admin/credits`.
-   - `RESEND_API_KEY`: Resend API key. Verify the `stock-peek.com` sending domain in Resend (DNS records) so `MAIL_FROM` (`몰래주식 <login@stock-peek.com>`) is accepted.
-   - `TOSS_CLIENT_KEY`, `TOSS_SECRET_KEY`: start with **test** keys (`test_ck_`/`test_sk_` or widget `test_gck_`/`test_gsk_`).
-3. **Local run**: `npx wrangler dev` with `MAIL_MODE=log` in `.dev.vars` prints sign-in codes to the console instead of sending mail. Never set `MAIL_MODE` on the deployed Worker.
-
-### Rollout order
-
-1. Deploy with all flags 0, check `GET /v1/config` and that `/api/stock`, `/api/search` still work.
-2. Closed beta: `PRO_ENABLED=1`, `PRO_REPORTS_ENABLED=1` (keep `PRO_PUBLIC=0`). Testers on Windows set `STOCKPEEK_PRO=1`; grant credits:
-   ```bash
-   curl -X POST https://stockpeek-proxy.sngmng.workers.dev/v1/admin/credits \
-     -H "authorization: Bearer $ADMIN_TOKEN" -H "content-type: application/json" \
-     -d '{"email":"tester@example.com","amount":5,"kind":"grant","ref":"beta-2026-11-tester"}'
-   ```
-   Use `"userId":"<id>"` instead of `email` for device-only accounts (no e-mail linked). The account must exist (created on the user's first top-up or report). `kind` is `grant`, `refund` (negative) or `adjust`; `ref` is unique per kind.
-3. Payments with Toss **test keys**: `PAYMENTS_ENABLED=1`, complete a test card payment from the app, confirm the balance rises once and reloading `/pay/success` does not add more.
-4. Public launch (`PRO_PUBLIC=1`, live keys) only after: Toss merchant review, terms/refund/e-commerce notice pages, privacy pages in 4 languages, account deletion, and the P0 licensing review in `docs/stock-peek-pro.md`.
-
-Refunds: cancel in the Toss dashboard, then record `kind:"refund"` with a negative amount and `ref:"refund-<orderId>"`. The ledger refuses to go below zero.
+- Preserve the current D1 binding and back up the database. Verify existing tables and migration history before applying missing migrations in order. 0002 owns accounts, 0003 owns report requests, 0004 is for optional prewarming, and 0005 couples credit movements to request state. Verify both triggers on a staging D1 before enabling v3.
+- Keep PRO_PUBLIC and PAYMENTS_ENABLED at 0. Validate AUTH_PEPPER, optional Resend credentials, ADMIN_TOKEN for grants, and the model keys and limits in [the operator guide](../docs/report-beta-operations.md). Require PRO_ENABLED, PRO_REPORTS_ENABLED, REPORTS_ENABLED and PRO_REPORTS_V3_ENABLED for v3. Keep operator and invite access off unless testing those separate paths.
+- Start Windows with STOCKPEEK_PRO=1 and STOCKPEEK_API_URL pointing at staging. Create a device account, grant a test credit using an authorized operator account, and verify balance, generation, replay, no new filings, provider failure, and saved PDF. PRO_PUBLIC alone cannot enable this experimental client.
+- One credit is reserved per stock. Only a committed generated result consumes it. A local PDF error after server success does not cancel the charge. Retry with the original request ID within the replay window. The v3 result retains the existing narrative schema and creditsUsed in the envelope records the charge for the original request. Do not sum replay responses. Unknown provider charges still retain the upstream cost reservation.
+- To pause, turn off PRO_REPORTS_V3_ENABLED first. Preserve the existing Pro routes, secrets, credit history and triggers. Run the deployment guard and review the binding and flags manually before a deployment. A passing guard checks router presence only.

@@ -1,10 +1,8 @@
 // Pro API client (accounts, credits, paid reports). Pure: the caller injects fetch
 // (Electron net.fetch in main). The session token lives only in main, never in the renderer.
-import { normalizeAnalysisResult, prepareAnalysisBody } from './reportClient.js'
 
 export const DEFAULT_API_ORIGIN = 'https://stockpeek-proxy.sngmng.workers.dev'
 export const PRO_TIMEOUT_MS = 15_000
-export const REPORT_TIMEOUT_MS = 120_000
 
 // Server codes worth showing as-is. Everything else collapses to a generic code.
 const PASS_THROUGH = new Set([
@@ -108,7 +106,7 @@ export function createProClient({ fetchImpl, origin = DEFAULT_API_ORIGIN, getTok
       return {
         pro: data.pro === true,
         payments: data.payments === true,
-        reports: data.reports === true,
+        reports: data.reports === true && data.reportsV3 === true,
         pack: {
           price: Number(data.pack?.price) || 0,
           credits: Number(data.pack?.credits) || 0,
@@ -153,18 +151,6 @@ export function createProClient({ fetchImpl, origin = DEFAULT_API_ORIGIN, getTok
       const data = await call('POST', '/v1/credits/checkout', { auth: true })
       if (!isCheckoutUrl(data.url, origin)) fail('ERR_PRO_FAILED')
       return { url: data.url }
-    },
-    // request: personalizedPreview v2 request. Same idempotency key on retry never double-charges.
-    async createReport(request, idempotencyKey) {
-      const body = prepareAnalysisBody(request)
-      const data = await call('POST', '/v1/reports', {
-        auth: true,
-        body,
-        headers: { 'idempotency-key': idempotencyKey },
-        timeoutMs: REPORT_TIMEOUT_MS,
-        fallback: 'ERR_ANALYSIS_FAILED'
-      })
-      return normalizeAnalysisResult(data.result, request)
     }
   }
 }
