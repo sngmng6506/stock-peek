@@ -4,3 +4,8 @@ date,signal,count
 2026-12-31,ping-month,5
 2026-12-31,ping-week-before,4
 2026-12-31,ping-week-new,1
+2027-01-01,ping-lang-en,1
+2027-01-01,ping-lang-ko,2
+2027-01-01,ping-month,4
+2027-01-01,ping-week-before,2
+2027-01-01,ping-week-new,1
