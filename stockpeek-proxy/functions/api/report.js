@@ -216,6 +216,8 @@ async function jsonBody(request) {
   }
 }
 function responseError(e) {
+  if (e?.message?.includes('ERR_CREDITS_INSUFFICIENT'))
+    return error(402, 'ERR_CREDITS_INSUFFICIENT')
   const code = e?.message
   const codes = {
     ERR_REPORT_CONTENT_TYPE: 415,
@@ -245,6 +247,9 @@ export function createReportApi({
   narratorFactory = createTrialNarrator,
   webFactory = createWebContextProvider,
   ledgerFactory = createD1ReportLedger,
+  proUserId = null,
+  dailyRequests,
+  globalRequests,
   now = () => new Date()
 } = {}) {
   return async function handle({ request, env }, session = false) {
@@ -265,7 +270,8 @@ export function createReportApi({
         cacheKey: env.REPORT_CACHE_KEY,
         maxCallMicroUsd: config.maxCallMicroUsd,
         monthlyMicroUsd: config.monthlyMicroUsd,
-        monthlyReports: config.monthlyReports,
+        monthlyReports: proUserId ? 100 : config.monthlyReports,
+        ...(proUserId ? { dailyRequests, globalRequests } : {}),
         reservedCalls: config.reservedCalls,
         now
       })
@@ -292,14 +298,19 @@ export function createReportApi({
         request.headers.get('authorization') || ''
       )
       if (!auth) return error(401, 'ERR_REPORT_UNAUTHORIZED')
-      let subject = null
-      if (env.REPORT_BETA_ENABLED === '1') subject = await ledger.betaSubject(auth[1])
+      let subject = proUserId ? 'pro:' + proUserId : null
+      if (!subject && env.REPORT_BETA_ENABLED === '1') subject = await ledger.betaSubject(auth[1])
       if (!subject && env.REPORT_OPERATOR_ENABLED === '1') {
         const op = await authenticate(request, env)
         if (op) subject = 'operator:' + op
       }
       if (!subject) return error(401, 'ERR_REPORT_UNAUTHORIZED')
       const body = await jsonBody(request)
+      if (
+        proUserId &&
+        (!body?.requestId || request.headers.get('idempotency-key') !== body.requestId)
+      )
+        return error(400, 'ERR_REPORT_REQUEST')
       const official = officialFetch(fetchImpl)
       const fetchJson = (url, opts) => readBoundedJson(official, url, opts)
       let cache = null
@@ -343,7 +354,12 @@ export function createReportApi({
           })
         : null
       const generate = createReportService({ collector, narrate, ledger, webContext, now })
-      return reply(200, { ok: true, result: await generate(subject, body) })
+      const result = await generate(subject, body)
+      return reply(200, {
+        ok: true,
+        result,
+        ...(proUserId ? { creditsUsed: result.status === 'generated_unbilled' ? 1 : 0 } : {})
+      })
     } catch (e) {
       return responseError(e)
     }

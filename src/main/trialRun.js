@@ -11,7 +11,8 @@ export function createTrialRunner({
   views,
   getHistory,
   reports,
-  state,
+  state: defaultState,
+  getState = () => defaultState,
   printPdf,
   fetchImpl,
   getConfig,
@@ -51,9 +52,15 @@ export function createTrialRunner({
     if (progress.running) throw new Error('ERR_TRIAL_BUSY')
     if (input?.consent !== true || !Array.isArray(input.selections))
       throw new Error('ERR_TRIAL_CONSENT')
+    const state = getState()
     const config = getConfig()
     const token = getAccess(config)
     if (!config || !token) throw new Error('ERR_TRIAL_ACTIVATION')
+    if (
+      config.pro &&
+      (input.creditConsent !== true || !config.accountId || input.accountId !== config.accountId)
+    )
+      throw new Error('ERR_TRIAL_CONSENT')
     const selections = input.selections
     const items = getItems()
     const selectedKeys = new Set(selections.map((s) => s?.key))
@@ -105,7 +112,9 @@ export function createTrialRunner({
           locale: job.locale,
           ...(checked ? { periodStart: checked } : {})
         }
-        const fingerprint = createHash('sha256').update(JSON.stringify(wire)).digest('hex')
+        const fingerprint = createHash('sha256')
+          .update(JSON.stringify(config.pro ? [config.endpoint, config.accountId, wire] : wire))
+          .digest('hex')
         const requestId = state.begin(key, fingerprint)
         set('checking')
         const result = await requestTrial({
@@ -139,12 +148,12 @@ export function createTrialRunner({
   }
   function abandon(key) {
     if (progress.running) throw new Error('ERR_TRIAL_BUSY')
-    state.abandon(key)
+    getState().abandon(key)
     return true
   }
   function resetCheckpoint(key) {
     if (progress.running) throw new Error('ERR_TRIAL_BUSY')
-    state.resetCheckpoint(key)
+    getState().resetCheckpoint(key)
     return true
   }
   return { run, status, acknowledge, abandon, resetCheckpoint }

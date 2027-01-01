@@ -36,6 +36,7 @@ export function createD1ReportLedger({
   monthlyMicroUsd,
   monthlyReports = 3,
   dailyRequests = 20,
+  globalRequests = null,
   reservedCalls = 2,
   now = () => new Date()
 }) {
@@ -45,6 +46,7 @@ export function createD1ReportLedger({
   const calls = boundedInt(reservedCalls, 2, 6)
   const monthly = boundedInt(monthlyMicroUsd, maxCall * calls, 1_000_000_000)
   const quota = boundedInt(monthlyReports, 1, 100)
+  const globalRate = globalRequests === null ? null : boundedInt(globalRequests, 1, 100000)
   const rate = boundedInt(dailyRequests, 1, 1000)
   // One draft, at most one validation retry, plus optional web-search calls.
   const reserve = maxCall * calls
@@ -201,6 +203,7 @@ export function createD1ReportLedger({
           AND (SELECT COUNT(*) FROM report_requests WHERE subject_hash = ? AND month = ?
             AND (state = 'running' OR (state = 'done' AND generated = 1))) < ?
           AND (SELECT COUNT(*) FROM report_requests WHERE subject_hash = ? AND day = ?) < ?
+        ${globalRate ? "AND (SELECT COUNT(*) FROM report_requests WHERE day = ? AND subject_hash LIKE 'pro:%') < ?" : ''}
         ON CONFLICT(subject_hash, request_id) DO NOTHING RETURNING request_id
       `
         )
@@ -223,7 +226,8 @@ export function createD1ReportLedger({
           quota,
           subject,
           day,
-          rate
+          rate,
+          ...(globalRate ? [day, globalRate] : [])
         )
         .first()
       if (row) return { kind: 'new', payloadHash: hash }

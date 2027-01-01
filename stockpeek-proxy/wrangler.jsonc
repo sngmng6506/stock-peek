@@ -7,6 +7,17 @@
   // Explicit non-secret runtime configuration, versioned with deploy source.
   "vars": {
     "ANALYSIS_ENABLED": "0",
+    // Preserve existing closed Pro beta. Enable v3 only after D1 migration and staging checks.
+    "PRO_ENABLED": "1",
+    "PRO_USER_DAILY_LIMIT": "20",
+    "PRO_GLOBAL_DAILY_LIMIT": "300",
+    "PRO_PACK_PRICE_KRW": "990",
+    "PRO_PACK_CREDITS": "10",
+    "MAIL_FROM": "몰래주식 <login@stock-peek.com>",
+    "PRO_PUBLIC": "0",
+    "PRO_REPORTS_ENABLED": "1",
+    "PRO_REPORTS_V3_ENABLED": "0",
+    "PAYMENTS_ENABLED": "0",
     "REPORTS_ENABLED": "0",
     "REPORT_BETA_ENABLED": "0",
     "REPORT_OPERATOR_ENABLED": "0",

@@ -1,5 +1,6 @@
 // Canonical Cloudflare Worker entrypoint for the existing stockpeek-proxy Worker.
 // Preserve legacy stock/search response contracts; add restricted AI API routes.
+import { handlePro, isProPath } from '../pro/router.js'
 import { onRequestPost as analyze } from '../functions/api/analyze.js'
 import {
   onReportSchedule,
@@ -215,6 +216,7 @@ export default {
   },
   async fetch(request, env, ctx) {
     const url = new URL(request.url)
+    if (isProPath(url.pathname)) return handlePro(request, env)
     // IMPORTANT: handle private routes before global GET/OPTIONS+CORS routing.
     if (url.pathname === '/api/report' || url.pathname === '/api/report/session') {
       if (request.method !== 'POST') return methodNotAllowed('POST')

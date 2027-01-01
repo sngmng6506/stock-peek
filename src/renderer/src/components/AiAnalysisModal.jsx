@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import ProAccount from './ProAccount.jsx'
 import { useI18n } from '../i18n'
 import { displayName } from '../lib/format'
 import { errorText } from '../lib/errors'
@@ -120,7 +121,11 @@ export default function AiAnalysisModal({ quotes, onClose }) {
     })
     return action(async () => {
       setConsent(false)
-      await window.api.runAiReports({ consent: true, selections })
+      await window.api.runAiReports({
+        consent: true,
+        selections,
+        ...(context.pro ? { creditConsent: true, accountId: context.pro.account?.id } : {})
+      })
       await reload()
     })
   }
@@ -216,7 +221,29 @@ export default function AiAnalysisModal({ quotes, onClose }) {
             {t('trial.sample')}
           </button>
         </div>
-        {context && !context.analysis.active && (
+        {context?.pro &&
+          (context.pro.offline ? (
+            <p role="alert">{t('error.ERR_PRO_NETWORK')}</p>
+          ) : (
+            <ProAccount
+              pro={context.pro}
+              busy={locked}
+              setBusy={setBusy}
+              onChange={(pro) => {
+                setConsent(false)
+                if (context.pro.account?.id !== pro.account?.id) {
+                  reload().catch(showError)
+                  return
+                }
+                setContext((c) => ({
+                  ...c,
+                  pro,
+                  analysis: { active: !!(pro.reports && pro.account?.id) }
+                }))
+              }}
+            />
+          ))}
+        {context && !context.pro && !context.analysis.active && (
           <section className="ai-section">
             <strong>{t('trial.activation')}</strong>
             <p className="ai-hint">
@@ -351,7 +378,9 @@ export default function AiAnalysisModal({ quotes, onClose }) {
                   disabled={locked}
                   onChange={(e) => setConsent(e.target.checked)}
                 />
-                <span>{t('trial.consent')}</span>
+                <span>
+                  {t('trial.consent')} {context.pro && t('pro.charge', { n: selected.length })}
+                </span>
               </label>
               <button
                 className="primary"

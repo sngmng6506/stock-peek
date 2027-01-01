@@ -50,7 +50,9 @@ import { trialConfigFromEnv } from '../shared/trialClient.js'
 import { trialReportHtml, canTrialStock } from '../shared/trialLocal.js'
 import { countPdfPages } from '../shared/trialPdf.js'
 import { versionDay } from '../shared/viewNotes.js'
-import { trialState } from './trialStateStore.js'
+import { apiOriginFromEnv, createProClient, isCheckoutUrl } from '../shared/proClient.js'
+import { getSession, setSession, clearSession } from './proSession.js'
+import { trialState, accountState } from './trialStateStore.js'
 import {
   activateTrialInvite,
   getTrialAccess,
@@ -161,6 +163,39 @@ const t = (key, vars) => translate(resolveLanguage(), key, vars)
 
 // Report activation is per installation. Only main may read the OS-protected
 // device token; the renderer sees a status, never a credential.
+
+// Closed beta only. The legacy trial remains the default; never silently
+// transfer a trial request to a credit-backed endpoint.
+const proMode = process.platform === 'win32' && process.env.STOCKPEEK_PRO === '1'
+const proOrigin = apiOriginFromEnv(process.env)
+const pro = createProClient({
+  fetchImpl: eFetch,
+  origin: proOrigin,
+  getToken: () => getSession()?.token || null
+})
+let proAccountId = null
+const currentState = () => (proMode ? accountState(proOrigin, proAccountId) : trialState)
+async function ensureSession() {
+  if (!getSession()) setSession(await pro.device())
+}
+async function proStatus() {
+  if (!proMode) return null
+  const token = getSession()?.token
+  const config = await pro.config()
+  if (token !== getSession()?.token) throw new Error('ERR_SESSION_INVALID')
+  let account = null
+  if (getSession()) {
+    try {
+      account = await pro.me()
+    } catch (error) {
+      if (error.message === 'ERR_SESSION_INVALID' && token === getSession()?.token) clearSession()
+      else throw error
+    }
+  }
+  if (account && token !== getSession()?.token) throw new Error('ERR_SESSION_INVALID')
+  proAccountId = account?.id || null
+  return { ...config, account }
+}
 const trialConfig = trialConfigFromEnv(process.env)
 const trialRunner = createTrialRunner({
   getItems,
@@ -168,10 +203,14 @@ const trialRunner = createTrialRunner({
   getHistory: () => exportActivity().activityHistory,
   reports,
   state: trialState,
+  getState: currentState,
   printPdf: printReportPdf,
   fetchImpl: eFetch,
-  getConfig: () => trialConfig,
-  getAccess: getTrialAccess,
+  getConfig: () =>
+    proMode
+      ? { endpoint: proOrigin + '/v1/reports/v3', pro: true, accountId: proAccountId }
+      : trialConfig,
+  getAccess: (config) => (config.pro ? getSession()?.token : getTrialAccess(config)),
   notify: (progress) => {
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
       mainWindow.webContents.send('ai:trial-progress', progress)
@@ -891,22 +930,90 @@ app.whenReady().then(() => {
 
   // The renderer receives only the memo versions and stock keys needed for
   // selection. Holdings and prior notes are read and rendered only in main.
-  ipcMain.handle('ai:get-context', () => ({
-    stocks: getItems().map(({ market, symbol }) => ({
-      market,
-      symbol,
-      supported: canTrialStock({ market, symbol }),
-      versions: canTrialStock({ market, symbol })
-        ? views
-            .get(market, symbol)
-            .map((v) => ({ id: v.id, text: v.text, date: versionDay(v), used: v.used === true }))
-        : []
-    })),
-    analysis: trialSessionStatus(trialConfig),
-    progress: trialRunner.status(),
-    pendingKeys: Object.keys(trialState.get().pending),
-    checkedKeys: Object.keys(trialState.get().checked)
-  }))
+
+  let accountBusy = false
+  function registerPro(channel, handler) {
+    ipcMain.handle(channel, async (...args) => {
+      if (!proMode) throw new Error('ERR_PRO_DISABLED')
+      if (accountBusy || trialRunner.status().running) throw new Error('ERR_TRIAL_BUSY')
+      accountBusy = true
+      try {
+        return await handler(...args)
+      } catch (e) {
+        throw codedError(e, 'ERR_PRO_FAILED')
+      } finally {
+        accountBusy = false
+      }
+    })
+  }
+  registerPro('pro:device', async () => {
+    await ensureSession()
+    return proStatus()
+  })
+  registerPro('pro:get-status', () => proStatus())
+  registerPro('pro:request-code', async (_event, email) => {
+    try {
+      await pro.requestCode(String(email || ''), resolveLanguage())
+    } catch (error) {
+      throw codedError(error, 'ERR_PRO_FAILED')
+    }
+  })
+  registerPro('pro:verify-code', async (_event, { email, code } = {}) => {
+    try {
+      proAccountId = null
+      setSession(await pro.verifyCode(String(email || ''), String(code || '')))
+    } catch (error) {
+      throw codedError(error, 'ERR_PRO_FAILED')
+    }
+    return proStatus()
+  })
+  registerPro('pro:logout', async () => {
+    try {
+      await pro.logout()
+    } catch {
+      // The local session is dropped even when the server is unreachable.
+    }
+    clearSession()
+    proAccountId = null
+    return proStatus()
+  })
+  registerPro('pro:checkout', async () => {
+    let url
+    try {
+      if (!(await proStatus()).payments) throw new Error('ERR_PAYMENTS_DISABLED')
+      await ensureSession()
+      ;({ url } = await pro.checkout())
+    } catch (error) {
+      throw codedError(error, 'ERR_PRO_FAILED')
+    }
+    // Only our own one-time payment page opens in the browser.
+    if (!isCheckoutUrl(url, proOrigin)) throw new Error('ERR_PRO_FAILED')
+    await shell.openExternal(url)
+    return { status: 'opened' }
+  })
+
+  ipcMain.handle('ai:get-context', async () => {
+    const status = proMode ? await proStatus().catch(() => ({ offline: true })) : null
+    return {
+      pro: status,
+      stocks: getItems().map(({ market, symbol }) => ({
+        market,
+        symbol,
+        supported: canTrialStock({ market, symbol }),
+        versions: canTrialStock({ market, symbol })
+          ? views
+              .get(market, symbol)
+              .map((v) => ({ id: v.id, text: v.text, date: versionDay(v), used: v.used === true }))
+          : []
+      })),
+      analysis: status
+        ? { active: !!(status.reports && status.account?.id) }
+        : trialSessionStatus(trialConfig),
+      progress: trialRunner.status(),
+      pendingKeys: Object.keys(currentState().get().pending),
+      checkedKeys: Object.keys(currentState().get().checked)
+    }
+  })
   ipcMain.handle('ai:activate', (_e, invite) =>
     activateTrialInvite({ config: trialConfig, fetchImpl: eFetch, invite })
   )
@@ -916,7 +1023,15 @@ app.whenReady().then(() => {
       throw new Error('ERR_TRIAL_PENDING_OTHER')
     return resetTrialSession(trialConfig)
   })
-  ipcMain.handle('ai:run', (_e, input) => trialRunner.run(input, resolveLanguage()))
+  ipcMain.handle('ai:run', (_e, input) => {
+    if (accountBusy) throw new Error('ERR_TRIAL_BUSY')
+    if (
+      proMode &&
+      (!proAccountId || proAccountId !== input?.accountId || input?.creditConsent !== true)
+    )
+      throw new Error('ERR_TRIAL_CONSENT')
+    return trialRunner.run(input, resolveLanguage())
+  })
   ipcMain.handle('ai:ack-results', () => trialRunner.acknowledge())
   ipcMain.handle('ai:abandon-pending', (_e, key) => trialRunner.abandon(key))
   ipcMain.handle('ai:reset-checkpoint', (_e, key) => trialRunner.resetCheckpoint(key))

@@ -175,3 +175,13 @@ PDF에 합친다. 초대 토큰은 OS 암호 저장소로 보호하고 렌더러
 실행 중 오류는 미확정 요청 ID를 유지한다. 재시도 전 새 요청으로 포기하면
 추가 비용이 생길 수 있으므로 사용자 확인을 받는다. 실제 서비스 활성화 조건은
 `docs/report-beta-operations.md`를 따른다.
+
+## Windows Pro 비공개 베타
+
+`STOCKPEEK_PRO=1`로 시작한 Windows 앱에서만 Pro 계정 IPC를 사용한다.
+`pro:get-status`는 활성화 여부와 잔액을 확인한다. `pro:device`는 명시적으로 기기 계정을 만들고
+`pro:request-code`, `pro:verify-code`, `pro:logout`은 이메일 연결 및 세션을 관리한다.
+`pro:checkout`은 서버가 결제를 허용할 때만 같은 출처의 결제 페이지를 연다.
+토큰은 main에서만 OS 보안 저장소로 보호한다. `ai:get-context`에 Pro 상태를 포함하고
+`ai:run`은 기존 동의와 함께 계정 번호와 `creditConsent`를 확인한다.
+사용자별 요청 번호와 점검 시점은 서버 주소와 계정별로 분리한다.

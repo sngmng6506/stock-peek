@@ -75,16 +75,15 @@ Do not paste D1 `token_hash` or private report bodies in bug reports. Investigat
 
 Latest known OpenRouter model is `anthropic/claude-sonnet-5.5`. Deployment remains operator-only; do not copy the token into Electron/website assets.
 
-## Never downgrade the running Pro beta Worker
+## Pro reports on main
 
-The live Worker has previously served `GET /v1/config` from the **unmerged P6 Pro branch**.
-The released `main` Worker code does **not** include `stockpeek-proxy/pro/router.js`.
-Deploying `main` directly could remove the existing authentication, credits, and
-report APIs while leaving their D1 records in place.
+Maintain the Worker, desktop and D1 migrations on main. The legacy Pro endpoint
+`/v1/reports` remains available for v2 clients. The opt-in Windows client uses
+`POST /v1/reports/v3` with a bearer session, v3 body and matching Idempotency-Key.
+`/api/report` is still the isolated operator/invite path. Do not use it for paid jobs.
 
-The manual-only GitHub Actions deployment now runs
-`node scripts/guard-proxy-deploy.mjs` **before** a live deploy. If local Pro
-source is absent, it permits deployment only when live `/v1/config` returns HTTP
-404. Remote failures, unknown statuses, or an existing Pro API stop the deploy
-without modifying Cloudflare. This does not protect a direct local `wrangler deploy`:
-run the guard from the repository root first. The guard performs no billable call.
+- Preserve the current D1 binding and back up the database. Verify existing tables and migration history before applying missing migrations in order. 0002 owns accounts, 0003 owns report requests, 0004 is for optional prewarming, and 0005 couples credit movements to request state. Verify both triggers on a staging D1 before enabling v3.
+- Keep PRO_PUBLIC and PAYMENTS_ENABLED at 0. Validate AUTH_PEPPER, optional Resend credentials, ADMIN_TOKEN for grants, and the model keys and limits in [the operator guide](../docs/report-beta-operations.md). Require PRO_ENABLED, PRO_REPORTS_ENABLED, REPORTS_ENABLED and PRO_REPORTS_V3_ENABLED for v3. Keep operator and invite access off unless testing those separate paths.
+- Start Windows with STOCKPEEK_PRO=1 and STOCKPEEK_API_URL pointing at staging. Create a device account, grant a test credit using an authorized operator account, and verify balance, generation, replay, no new filings, provider failure, and saved PDF. PRO_PUBLIC alone cannot enable this experimental client.
+- One credit is reserved per stock. Only a committed generated result consumes it. A local PDF error after server success does not cancel the charge. Retry with the original request ID within the replay window. The v3 result retains the existing narrative schema and creditsUsed in the envelope records the charge for the original request. Do not sum replay responses. Unknown provider charges still retain the upstream cost reservation.
+- To pause, turn off PRO_REPORTS_V3_ENABLED first. Preserve the existing Pro routes, secrets, credit history and triggers. Run the deployment guard and review the binding and flags manually before a deployment. A passing guard checks router presence only.

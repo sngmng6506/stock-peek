@@ -24,6 +24,8 @@ const SAFE_ERRORS = new Set([
   'ERR_ANALYSIS_DAILY_LIMIT',
   'ERR_ANALYSIS_NO_COVERAGE',
   'ERR_ANALYSIS_REQUEST',
+  'ERR_CREDITS_INSUFFICIENT',
+  'ERR_SESSION_INVALID',
   'ERR_TRIAL_DISABLED',
   'ERR_TRIAL_INVITE',
   'ERR_TRIAL_PENDING',
@@ -373,7 +375,7 @@ async function readJson(res) {
   return JSON.parse(value)
 }
 
-async function post({ fetchImpl, url, body, token, timeoutMs }) {
+async function post({ fetchImpl, url, body, token, timeoutMs, pro }) {
   if (typeof fetchImpl !== 'function' || !url) fail('ERR_TRIAL_UNAVAILABLE')
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
@@ -386,6 +388,7 @@ async function post({ fetchImpl, url, body, token, timeoutMs }) {
         signal: controller.signal,
         headers: {
           'content-type': 'application/json',
+          ...(pro ? { 'idempotency-key': body.requestId } : {}),
           ...(token ? { authorization: 'Bearer ' + token } : {})
         },
         body: JSON.stringify(body)
@@ -415,7 +418,16 @@ export async function requestTrial({ fetchImpl, config, request, timeoutMs = 420
   )
     fail('ERR_TRIAL_ACTIVATION')
   const body = buildTrialBody(request)
-  const data = await post({ fetchImpl, url: config.endpoint, token: config.token, body, timeoutMs })
+  const data = await post({
+    fetchImpl,
+    url: config.endpoint,
+    token: config.token,
+    body,
+    timeoutMs,
+    pro: config.pro
+  })
+  if (config.pro && data.creditsUsed !== (data.result?.status === 'no_new_filings' ? 0 : 1))
+    fail('ERR_TRIAL_RESPONSE')
   return normalizeTrialResult(data.result, body)
 }
 
