@@ -21,7 +21,7 @@ function safeAccession(value) {
   return typeof value === 'string' && /^\d{10}-\d{2}-\d{6}$/.test(value)
 }
 function safeDoc(value) {
-  // SEC primaryDocument can be an XML document or an XSL subpath (for
+  // SEC primaryDocument can be a PDF, an XML document or an XSL subpath (for
   // example xslF345X05/form4.xml). Keep its metadata in the filing list
   // even when the text adapter cannot read it. Reject, rather than silently
   // skip, ambiguous paths so an unsupported filing cannot mean "no news".
@@ -30,7 +30,7 @@ function safeDoc(value) {
   return (
     parts.length <= 3 &&
     parts.every((part) => /^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(part) && !part.includes('..')) &&
-    /\.(?:htm|html|txt|xml)$/i.test(parts.at(-1))
+    /\.(?:htm|html|txt|xml|pdf)$/i.test(parts.at(-1))
   )
 }
 function safeForm(value) {
@@ -237,6 +237,9 @@ export function createOfficialFilingProvider({
     u.searchParams.set('corp_code', corp)
     u.searchParams.set('bgn_de', ymdKst(context.since))
     u.searchParams.set('end_de', ymdKst(context.asOf))
+    // Only the historical series can omit non-periodic disclosures. Keep
+    // amended filings and apply the same pagination checks to both searches.
+    if (context.periodicOnly === true) u.searchParams.set('pblntf_ty', 'A')
     u.searchParams.set('page_count', '100')
     u.searchParams.set('page_no', '1')
     const response = await fetchJson(u.toString())

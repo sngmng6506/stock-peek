@@ -315,3 +315,223 @@ test('failure is never reported as no filings, even after a previous date bounda
     /ERR_REPORT_SOURCE_UNAVAILABLE/
   )
 })
+
+test('a filtered DART request replaces the entire historical scan and falls back without losing facts', async () => {
+  const fixture = krFixture()
+  async function run(broken) {
+    const lists = []
+    const collector = createReportEvidenceCollector({
+      ...fixture,
+      dartApiKey: 'offline',
+      dartCorpMap: { '005930': '00126380' },
+      fetchJson: async (url, opts) => {
+        const u = new URL(url)
+        if (u.pathname.endsWith('list.json')) {
+          lists.push(u.searchParams.get('pblntf_ty'))
+          if (broken && u.searchParams.has('pblntf_ty')) throw Error('filter failed')
+        }
+        return fixture.fetchJson(url, opts)
+      }
+    })
+    const result = await collector.collect(KR, { asOf, since })
+    return { result, lists }
+  }
+  const fast = await run(false),
+    fallback = await run(true)
+  assert.deepEqual(fast.lists, ['A', null, null])
+  assert.ok(fallback.lists.length > fast.lists.length)
+  assert.deepEqual(fast.result, fallback.result)
+  assert.equal(fast.result.facts.length, 10)
+})
+
+test('a revised older filing invalidates preparation even with unchanged latest text', async () => {
+  const f = krFixture()
+  let slot,
+    reads = 0,
+    documents = 0
+  const args = {
+    ...f,
+    fetchImpl: async (...a) => {
+      documents++
+      return f.fetchImpl(...a)
+    },
+    dartApiKey: 'test-secret',
+    dartCorpMap: { '005930': '00126380' }
+  }
+  const collect = (prepared) =>
+    createReportEvidenceCollector({ ...args, prepared }).collect(KR, { asOf, since })
+  const accepts = () => true
+  const expected = await collect({
+    accepts,
+    write: async (key, id, ms, evidence) => {
+      slot = { key, id, ms, evidence }
+    }
+  })
+  const reader = {
+    accepts,
+    read: async (key, id) => {
+      reads++
+      return slot.key === key && slot.id === id ? slot.evidence : null
+    }
+  }
+  documents = 0
+  assert.deepEqual(await collect(reader), expected)
+  assert.equal(documents, 0)
+  f.periods[1].receipt = '20260815999999'
+  const fresh = await collect(reader)
+  assert.equal(reads, 2)
+  assert.ok(documents > 0)
+  assert.equal(fresh.comparison.previous.id, 'dart:20260815999999')
+  assert.ok(!JSON.stringify(fresh).includes('test-secret'))
+  assert.deepEqual(
+    await collect({
+      accepts,
+      read: async () => {
+        throw Error('unavailable')
+      }
+    }),
+    fresh
+  )
+})
+
+test('SEC annual PDF metadata does not block a peer quarter and PDF content is never required', async () => {
+  const fixture = usFixture(),
+    urls = []
+  const collector = createReportEvidenceCollector({
+    secUserAgent: 'Offline test@example.com',
+    fetchImpl: fixture.fetchImpl,
+    fetchJson: async (url, opts) => {
+      urls.push(url)
+      const payload = await fixture.fetchJson(url, opts)
+      const recent = payload.filings?.recent
+      if (recent) {
+        recent.accessionNumber.push('0000320193-26-999999')
+        recent.primaryDocument.push('ars.pdf')
+        recent.form.push('ARS')
+        recent.filingDate.push('2026-12-10')
+      }
+      return payload
+    }
+  })
+  assert.equal((await collector.snapshot(US, { asOf })).end, '2026-09-30')
+  assert.equal(urls.filter((s) => s.includes('/submissions/')).length, 1)
+  assert.equal(urls.filter((s) => s.includes('company_tickers')).length, 1)
+})
+
+test('mapped KR windows cover each KST day once and reject a wrong issuer or missing half before spending', async () => {
+  const f = krFixture()
+  const from = '2026-10-02T08:11:00.000Z'
+  for (const mode of ['ok', 'wrong', 'missing']) {
+    let docs = 0,
+      starts = 0
+    const ranges = []
+    const collector = createReportEvidenceCollector({
+      dartApiKey: 'offline',
+      dartCorpMap: { '005930': '00126380' },
+      fetchJson: async (url, options) => {
+        const u = new URL(url)
+        if (u.pathname.endsWith('company.json') && mode === 'wrong')
+          return { status: '000', stock_code: '000660' }
+        if (u.pathname.endsWith('list.json') && !u.searchParams.has('pblntf_ty')) {
+          ranges.push([u.searchParams.get('bgn_de'), u.searchParams.get('end_de')])
+          if (mode === 'missing' && ranges.length === 2) throw Error('unavailable')
+        }
+        return f.fetchJson(url, options)
+      },
+      fetchImpl: (...args) => {
+        docs++
+        return f.fetchImpl(...args)
+      }
+    })
+    const call = collector.collect(KR, {
+      asOf,
+      since: from,
+      onSource: () => {
+        starts++
+      }
+    })
+    if (mode === 'ok') {
+      const result = await call
+      assert.equal(result.sources.length, 1)
+      assert.equal(result.facts.length, 10)
+      assert.equal(starts, 1)
+      const [older, recent] = ranges.sort()
+      assert.equal(older[0], '20261002')
+      assert.equal(recent[1], '20261231')
+      const day = (s) => Date.parse(s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6))
+      assert.equal(day(recent[0]) - day(older[1]), 86400000)
+    } else {
+      await assert.rejects(call, /ERR_REPORT_SOURCE_UNAVAILABLE/)
+      assert.equal(docs, 0)
+      assert.equal(starts, 0)
+    }
+  }
+})
+
+test('peer snapshots fetch the comparable quarters, reuse in-flight requests, and ignore a wrong hint', async () => {
+  const f = krFixture()
+  const records = []
+  let phase = 'main',
+    startedAtListing
+  const collector = createReportEvidenceCollector({
+    ...f,
+    dartApiKey: 'offline',
+    dartCorpMap: { '005930': '00126380' },
+    fetchJson: async (url, opts) => {
+      const u = new URL(url)
+      if (phase !== 'main' && u.pathname.endsWith('list.json')) {
+        await new Promise((resolve) => setImmediate(resolve))
+        startedAtListing = records.length
+      }
+      if (u.pathname.endsWith('fnlttSinglAcntAll.json'))
+        records.push(u.searchParams.get('bsns_year') + ':' + u.searchParams.get('reprt_code'))
+      return f.fetchJson(url, opts)
+    }
+  })
+  const main = await collector.collect(KR, { asOf, since })
+  assert.equal(main.facts.length, 10)
+  phase = 'peer'
+  records.length = 0
+  const actual = await collector.snapshot(KR, { asOf, freshSearch: true })
+  assert.equal(startedAtListing, 2)
+  assert.deepEqual(records.sort(), ['2025:11014', '2026:11014'])
+  assert.equal(actual.end, '2026-09-30')
+  assert.equal(actual.margin, 50)
+  assert.ok(Math.abs(actual.revenueYoY - (100 * (120 - 98)) / 98) < 1e-6)
+  records.length = 0
+  assert.deepEqual(await collector.snapshot(KR, { asOf }), actual)
+  assert.equal(startedAtListing, 0)
+  assert.equal(records.length, 2)
+  // The reference quarter is ahead of this company's latest filing.
+  f.periods.shift()
+  records.length = 0
+  const late = await collector.snapshot(KR, { asOf, freshSearch: true })
+  assert.equal(late.end, '2026-06-30')
+  assert.equal(late.margin, 50)
+  assert.deepEqual(late, await collector.snapshot(KR, { asOf }))
+})
+
+test('incomplete peer accounts fall back without counting a cumulative balance as a quarter', async () => {
+  const f = krFixture()
+  const requests = []
+  const c = createReportEvidenceCollector({
+    ...f,
+    dartApiKey: 'offline',
+    dartCorpMap: { '005930': '00126380' },
+    fetchJson: async (url, opts) => {
+      const u = new URL(url)
+      if (u.pathname.endsWith('fnlttSinglAcntAll.json')) {
+        const id = u.searchParams.get('bsns_year') + ':' + u.searchParams.get('reprt_code')
+        requests.push(id)
+        if (id === '2025:11014') return { status: '013' }
+      }
+      return f.fetchJson(url, opts)
+    }
+  })
+  const r = await c.snapshot(KR, { asOf })
+  assert.equal(r.revenueYoY, null)
+  assert.equal(r.margin, 50)
+  assert.equal(r.marginYoY, null)
+  assert.equal(requests.length, 5)
+  assert.equal(new Set(requests).size, requests.length)
+})

@@ -13,7 +13,7 @@ import { cappedModelFetch } from '../stockpeek-proxy/functions/api/report.js'
 import { createReportService } from '../server/p4/reportService.js'
 import { buildTrialBody, normalizeTrialResult } from '../src/shared/trialClient.js'
 import { trialReportHtml } from '../src/shared/trialLocal.js'
-import { createFetchers, generateReport, parseArgs } from '../scripts/report-run.mjs'
+import { configFrom, createFetchers, generateReport, parseArgs } from '../scripts/report-run.mjs'
 import { demoConfig, demoFetch, demoNow, demoOptions } from '../scripts/report-demo.mjs'
 
 const asOf = '2026-12-31T12:00:00.000Z'
@@ -49,9 +49,10 @@ const lookup = async (_market, symbol) =>
     TEST: { name: 'Example Corp', industry: '367' },
     RIVL: { name: 'Rival Inc', industry: '367' }
   })[symbol] || null
-function provider({ news = [newsItem], peers = [peer], options, find = lookup } = {}) {
+function provider({ cache, news = [newsItem], peers = [peer], options, find = lookup } = {}) {
   const sent = []
   const web = createWebContextProvider({
+    cache,
     apiKey: 'offline',
     model: 'offline/test',
     lookup: find,
@@ -130,7 +131,28 @@ test('publication dates need support in the cited page; stale news is dropped', 
     news: [{ ...newsItem, url: old.url, publishedAt: '2025-01-10' }],
     options: { annotations: [annotate(old), annotate(article)] }
   })
-  assert.equal((await collect(web)).context.news.length, 0)
+  const { context } = await collect(web)
+  assert.equal(context.news.length, 0)
+  assert.ok(!context.issues.includes('news'))
+})
+
+test('a fully rejected search is visible, but a genuinely empty search is not an error', async () => {
+  const rejected = await collect(
+    provider({
+      news: [{ ...newsItem, summary: 'Unsupported 99 orders.' }],
+      peers: [{ ...peer, mention: 'Uncited competitor' }]
+    }).web
+  )
+  assert.deepEqual(rejected.context, { news: [], peers: [], issues: ['news', 'peers'] })
+  const unusable = await collect(
+    provider({
+      news: [{ ...newsItem, summary: 'A'.repeat(111) }],
+      peers: [{ ...peer, reason: 'B'.repeat(91) }]
+    }).web
+  )
+  assert.deepEqual(unusable.context, rejected.context)
+  const none = await collect(provider({ news: [], peers: [] }).web)
+  assert.deepEqual(none.context, { news: [], peers: [], issues: [] })
 })
 
 test('normalization rejects unsafe links and advice', () => {
@@ -343,4 +365,269 @@ test('local command explains each AI failure without exposing the key', async ()
   )
   assert.match(upstream, /HTTP 401: bad key \[key\]/)
   assert.doesNotMatch(upstream, /secret/)
+})
+
+test('public search cache reuses citations, isolates language and charges only misses', async () => {
+  const entries = new Map()
+  const cache = {
+    match: async (key) => entries.get(key)?.clone(),
+    put: async (key, value) => entries.set(key, value)
+  }
+  const { web, sent } = provider({ cache })
+  const first = await collect(web)
+  assert.deepEqual(first.charges, [0.01, 0.01])
+  assert.deepEqual([...entries.values()].map((v) => v.headers.get('cache-control')).sort(), [
+    'public, max-age=3600',
+    'public, max-age=604800'
+  ])
+  const second = await collect(provider({ cache }).web)
+  assert.deepEqual(second.context, first.context)
+  assert.deepEqual(second.charges, [0, 0])
+  await web.collect({ stock, company: 'Example Corp', locale: 'ko', asOf })
+  assert.equal(sent.length, 4)
+  for (const [k, v] of entries) {
+    assert.doesNotMatch(k + (await v.clone().text()), /Bearer|offline|Revenue will grow/)
+    const data = await v.json()
+    entries.set(k, Response.json({ ...data, saved: 0 }))
+  }
+  assert.deepEqual((await collect(web)).charges, first.charges)
+})
+
+test('cache failure does not retry or discard paid searches', async () => {
+  const down = async () => {
+    throw Error('cache unavailable')
+  }
+  const { web, sent } = provider({ cache: { match: down, put: down } })
+  const { context, charges } = await collect(web)
+  assert.equal(sent.length, 2)
+  assert.equal(context.news.length, 1)
+  assert.deepEqual(charges, [0.01, 0.01])
+})
+
+test('parallel web charges settle even when narration fails', async () => {
+  let started = false,
+    finished
+  const service = createReportService({
+    collector: {
+      collect: async () => ({
+        company: 'Example Corp',
+        sources: [source],
+        facts: [],
+        coverage: { status: 'ok', issues: [] }
+      })
+    },
+    narrate: async () => {
+      await Promise.resolve()
+      if (!started) throw Error('not parallel')
+      throw Object.assign(Error('failed'), { usage: { costUsd: 0.02 } })
+    },
+    ledger: {
+      maxCallMicroUsd: 100000,
+      reservedCalls: 4,
+      claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+      finish: async (_a, _b, _c, e) => {
+        finished = e
+      }
+    },
+    webContext: {
+      collect: async () => {
+        started = true
+        return { charges: [0.01, 0.01] }
+      }
+    },
+    now: () => new Date(asOf)
+  })
+  const body = buildTrialBody({
+    stock,
+    memo: { text: 'Revenue will grow' },
+    locale: 'en',
+    requestId: '7fdaf030-1c19-4bce-87a1-888888888888'
+  })
+  await assert.rejects(service('subject', body), /ERR_REPORT_GENERATION/)
+  assert.equal(finished.costMicroUsd, 40000)
+  assert.equal(finished.state, 'failed')
+})
+
+test('repeat reports refresh filing lists, share only public inputs and keep narration personal', async () => {
+  const map = new Map(),
+    urls = [],
+    models = []
+  const publicCache = {
+    match: async (key) => map.get(key)?.clone(),
+    put: async (key, res) => map.set(key, res)
+  }
+  const run = () =>
+    generateReport({
+      options: demoOptions,
+      config: { ...demoConfig, publicCache, webModel: 'offline/search' },
+      now: demoNow,
+      fetchImpl: async (url, init) => {
+        urls.push(url)
+        if (init?.body) models.push(JSON.parse(init.body).model)
+        return demoFetch(url, init)
+      }
+    })
+  const first = await run()
+  assert.equal(first.costUsd, 0.06)
+  assert.equal(models.filter((m) => m === 'offline/search').length, 2)
+  assert.ok(urls.some((u) => u.includes('/Archives/')))
+  urls.length = models.length = 0
+  const second = await run()
+  assert.deepEqual(second.result, first.result)
+  assert.equal(second.costUsd, 0.02)
+  assert.deepEqual(models, [demoConfig.model])
+  assert.ok(urls.some((u) => u.includes('/submissions/')))
+  assert.ok(!urls.some((u) => u.includes('/Archives/') || u.includes('/companyfacts/')))
+  for (const entry of map.values())
+    assert.ok(!(await entry.clone().text()).includes(demoOptions.memo))
+})
+
+test('fast CLI selects the measured route only by opt-in and keeps operator mappings', () => {
+  const env = {
+    OPENROUTER_API_KEY: 'offline',
+    DART_API_KEY: 'offline',
+    DART_CORP_MAP_JSON: '{"005930":"00126380"}',
+    REPORT_MODEL: 'operator/model',
+    REPORT_WEB_MODEL: 'operator/web'
+  }
+  const defaults = configFrom(env, parseArgs(['005930']))
+  assert.equal(defaults.model, 'operator/model')
+  assert.equal(defaults.webModel, 'operator/web')
+  const fast = configFrom(env, parseArgs(['--fast', '005930']))
+  assert.equal(fast.model, 'google/gemini-3.5-flash-lite')
+  assert.equal(fast.webModel, fast.model)
+  assert.equal(fast.dartCorpMap['005930'], '00126380')
+  assert.throws(() => configFrom({ ...env, DART_CORP_MAP_JSON: '[]' }), /ERR_CONFIG/)
+})
+
+test('only redundant links to the cited article can be unwrapped and remaining numbers still need support', async () => {
+  const markdown = (url, n) => ({
+    ...newsItem,
+    summary: '[Journal](' + url + ') reported ' + n + ' orders.'
+  })
+  const { web } = provider({
+    news: [
+      markdown('https://news.example.com/different', 12),
+      markdown(article.url, 99),
+      markdown(article.url, 12)
+    ]
+  })
+  const { context } = await collect(web)
+  assert.deepEqual(context.news, [{ ...newsItem, summary: 'Journal reported 12 orders.' }])
+})
+
+test('start peer search once after a verified source, retain costs if collection or news fails', async () => {
+  for (const mode of ['done', 'failed', 'news unavailable', 'no filing', 'overrun']) {
+    const { web, sent } = provider({ options: { cost: mode === 'overrun' ? 0.11 : 0.01 } })
+    const providerWithError =
+      mode === 'news unavailable'
+        ? {
+            ...web,
+            collect: async () => {
+              throw Error('unavailable')
+            }
+          }
+        : web
+    let entry
+    const generate = createReportService({
+      now: () => new Date(asOf),
+      webContext: providerWithError,
+      collector: {
+        collect: async (_stock, { onSource }) => {
+          onSource({ ...source, url: 'https://other.example.org/' }, 'invalid')
+          onSource({ ...source, publishedAt: '2020-01-01T00:00:00.000Z' }, 'old')
+          await Promise.resolve()
+          assert.equal(sent.length, 0)
+          if (mode === 'no filing')
+            return { sources: [], facts: [], coverage: { status: 'no_new_filings', issues: [] } }
+          onSource(source, 'Example Corp')
+          onSource(source, 'Example Corp')
+          await Promise.resolve()
+          assert.deepEqual(
+            sent.map((r) => r.response_format.json_schema.name),
+            ['stock_peek_peers']
+          )
+          if (mode === 'failed' || mode === 'overrun') throw Error('ERR_REPORT_SOURCE_UNAVAILABLE')
+          return {
+            company: 'Example Corp',
+            sources: [source],
+            facts: [],
+            coverage: { status: 'ok', issues: [] }
+          }
+        }
+      },
+      narrate: async () => ({ draft, usage: { costUsd: 0.02 } }),
+      ledger: {
+        maxCallMicroUsd: 100000,
+        reservedCalls: 4,
+        claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+        finish: async (_s, _id, _h, e) => {
+          entry = e
+        }
+      }
+    })
+    const body = buildTrialBody({
+      stock,
+      memo: { text: 'PRIVATE MEMO' },
+      locale: 'en',
+      requestId: '7fdaf030-1c19-4bce-87a1-888888888888'
+    })
+    const run = generate('subject', body)
+    if (mode === 'failed') await assert.rejects(run, /ERR_REPORT_SOURCE_UNAVAILABLE/)
+    else if (mode === 'overrun') await assert.rejects(run, /ERR_REPORT_COST_EXCEEDED/)
+    else await run
+    assert.equal(
+      entry.costMicroUsd,
+      { 'no filing': 0, done: 40000, failed: 10000, 'news unavailable': 130000, overrun: 400001 }[
+        mode
+      ],
+      mode
+    )
+    assert.equal(sent.length, mode === 'done' ? 2 : mode === 'no filing' ? 0 : 1)
+    assert.doesNotMatch(JSON.stringify(sent), /PRIVATE MEMO/)
+  }
+})
+
+test('retry a priced citation rejection once, never retry an unknown charge', async () => {
+  for (const known of [false, true]) {
+    let entry,
+      attempts = 0
+    const service = createReportService({
+      now: () => new Date(asOf),
+      collector: {
+        collect: async () => ({
+          company: 'Example Corp',
+          sources: [source],
+          facts: [],
+          coverage: { status: 'ok', issues: [] }
+        })
+      },
+      narrate: async (input) => {
+        if (++attempts === 1)
+          throw Object.assign(Error('ERR_REPORT_CITATION'), {
+            usage: { costUsd: known ? 0.01 : null }
+          })
+        assert.equal(input.feedback, 'ERR_REPORT_CITATION')
+        return { draft, usage: { costUsd: 0.02 } }
+      },
+      ledger: {
+        maxCallMicroUsd: 100000,
+        claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+        finish: async (_s, _id, _h, e) => {
+          entry = e
+        }
+      }
+    })
+    const input = buildTrialBody({
+      stock,
+      memo: { text: 'Revenue will grow' },
+      locale: 'en',
+      requestId: '7fdaf030-1c19-4bce-87a1-888888888888'
+    })
+    const result = service('test', input)
+    if (known) await result
+    else await assert.rejects(result, /ERR_REPORT_COST_UNKNOWN/)
+    assert.equal(entry.costMicroUsd, known ? 30000 : 200000)
+    assert.equal(attempts, known ? 2 : 1)
+  }
 })

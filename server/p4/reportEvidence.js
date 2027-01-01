@@ -1,3 +1,4 @@
+import { reuseOfficial, publicDigest } from './publicCache.js'
 // Collect only official, verified text and period-specific financial facts.
 // No portfolio information or user memo is sent to a filing provider.
 import { createOfficialFilingProvider } from './filings.js'
@@ -110,69 +111,173 @@ const sortedUnique = (records) => {
   return [...map.values()]
 }
 
+// Include the selected period, previous filing and correction IDs. UTC day
+// matches the asOf cut-off used to validate the official quarterly facts.
+async function evidenceFingerprint(stock, locale, asOf, chosen, history) {
+  const metadata = (f) => [f.id, f.url, f.title, f.company, f.publishedAt, f.reportDate]
+  return publicDigest([
+    'evidence-v1',
+    stock.key,
+    locale,
+    asOf.slice(0, 10),
+    chosen.map(metadata),
+    history.map(metadata)
+  ])
+}
+
+// Bound a report's own network work, including the optional peer snapshots.
+// Small JSON calls share four slots. At most two large filings are decoded at
+// a time; a small notice need not wait for a whole batch of larger filings.
+function limitTasks(size) {
+  const queue = []
+  return async (load) => {
+    if (size > 0) size--
+    else await new Promise((resolve) => queue.push(resolve))
+    try {
+      return await load()
+    } finally {
+      if (queue.length) queue.shift()()
+      else size++
+    }
+  }
+}
+
 export function createReportEvidenceCollector({
   fetchJson,
   fetchImpl,
   dartApiKey,
   dartCorpMap = {},
   secUserAgent,
+  cache = null,
+  prepared = null,
   secCikMap = {}
 }) {
   if (typeof fetchJson !== 'function' || typeof fetchImpl !== 'function') return fail()
+  const jsonSlot = limitTasks(4)
+  const fileSlot = limitTasks(2)
   // Never propagate raw fetch errors (DART URLs carry credentials).
   const boundedJson = async (url, options = {}) => {
     try {
-      return await fetchJson(url, {
-        ...options,
-        redirect: 'error',
-        signal: AbortSignal.timeout(20000)
-      })
+      return await jsonSlot(() =>
+        fetchJson(url, {
+          ...options,
+          redirect: 'error',
+          signal: AbortSignal.timeout(20000)
+        })
+      )
     } catch {
       return fail()
     }
   }
+  // A single report (including its peers) often asks for the same issuer
+  // and SEC submissions more than once. Never retain failures across retries.
+  const registry = new Map()
+  let peerPeriod = null
+  const registryJson = (url, options) => {
+    const u = new URL(url)
+    const key =
+      u.origin === 'https://opendart.fss.or.kr' && u.pathname === '/api/company.json'
+        ? 'company:' + u.searchParams.get('corp_code')
+        : (u.origin === 'https://data.sec.gov' &&
+              /^\/submissions\/CIK\d{10}\.json$/.test(u.pathname)) ||
+            u.href === 'https://www.sec.gov/files/company_tickers_exchange.json'
+          ? u.pathname
+          : null
+    if (!key) return boundedJson(url, options)
+    if (!registry.has(key)) {
+      const result = boundedJson(url, options).catch((err) => {
+        registry.delete(key)
+        throw err
+      })
+      registry.set(key, result)
+    }
+    return registry.get(key)
+  }
   const resolveDartCorpCode = createDartCorpCodeResolver({
-    fetchImpl,
-    fetchJson: boundedJson,
+    cache,
+    fetchImpl: (...args) => fileSlot(() => fetchImpl(...args)),
+    fetchJson: registryJson,
     dartApiKey,
     dartCorpMap
   })
   const documents = createFilingTextProvider({ fetchImpl, dartApiKey, secUserAgent })
+  // Always refresh the official filing list before reusing public data.
+  // Separate text and financial entries so a failed period is never frozen.
+  const reuse = (...args) => reuseOfficial(cache, ...args)
+  const documentFor = (f) =>
+    reuse(
+      ['document', f.id, f.url, f.title, f.publishedAt],
+      86400,
+      () => fileSlot(() => documents.collect(f)),
+      (d) => d?.id === f.id && d.url === f.url && typeof d.text === 'string' && d.text.length > 0
+    )
   async function prepare(stock, since, asOf) {
     let resolvedMap = dartCorpMap
+    let verified
     if (stock.market === 'KR') {
-      try {
-        const code = await resolveDartCorpCode(stock.symbol)
-        resolvedMap = { ...dartCorpMap, [stock.symbol]: code }
-      } catch {
-        return fail()
+      // Query the public index alongside the issuer check for an operator
+      // mapping. Never use the list, even an empty one, until both pass.
+      const configured = dartCorpMap[stock.symbol]
+      if (configured != null) {
+        if (typeof configured !== 'string' || !/^\d{8}$/.test(configured)) return fail()
+        verified = resolveDartCorpCode(stock.symbol).catch(() => null)
+      } else {
+        try {
+          const code = await resolveDartCorpCode(stock.symbol)
+          resolvedMap = { ...dartCorpMap, [stock.symbol]: code }
+        } catch {
+          return fail()
+        }
       }
     }
     const filings = createOfficialFilingProvider({
-      fetchJson: boundedJson,
+      fetchJson: registryJson,
       dartApiKey,
       dartCorpMap: resolvedMap,
       secUserAgent
     })
-    const series = createOfficialSeriesProvider({
-      fetchJson: boundedJson,
+    const provider = createOfficialSeriesProvider({
+      fetchJson: registryJson,
       dartApiKey,
       dartCorpMap: resolvedMap,
       secUserAgent,
       secCikMap
     })
+    const series = {
+      collect: (ticker, filings, opts) =>
+        reuse(
+          [
+            opts.snapshotOnly ? 'snapshot' : 'series',
+            ticker.market,
+            ticker.symbol,
+            resolvedMap[ticker.symbol],
+            secCikMap[ticker.symbol],
+            opts.asOf.slice(0, 10),
+            opts.locale,
+            filings.map((f) => [f.id, f.title, f.url, f.publishedAt, f.reportDate])
+          ],
+          3600,
+          () => provider.collect(ticker, filings, opts),
+          (r) => Array.isArray(r?.facts) && r.facts.length > 0 && r.issues?.length === 0
+        )
+    }
     const offset = stock.market === 'KR' ? 9 * 3600000 : 0
     const asMs = Date.parse(asOf),
       sinceMs = Date.parse(since)
     const startDay = localDayStart(sinceMs, offset)
     const windowCache = new Map()
-    const getWindow = async (start, end) => {
-      const key = start + ':' + end
+    const getWindow = async (start, end, periodicOnly = false) => {
+      const key = [start, end, periodicOnly].join(':')
       if (!windowCache.has(key)) {
-        const promise = filings.collect(stock, { since: stamp(start), asOf: stamp(end) })
+        const promise = filings.collect(stock, {
+          since: stamp(start),
+          asOf: stamp(end),
+          periodicOnly
+        })
         windowCache.set(key, promise)
       }
-      const rows = await windowCache.get(key)
+      const [rows, code] = await Promise.all([windowCache.get(key), verified])
+      if (verified && code !== resolvedMap[stock.symbol]) return fail()
       if (!Array.isArray(rows)) return fail()
       return rows.filter(
         (f) =>
@@ -182,9 +287,25 @@ export function createReportEvidenceCollector({
           Date.parse(f.publishedAt) <= end
       )
     }
-    return { asMs, sinceMs, offset, startDay, getWindow, series }
+    // With a verified corporation code OpenDART can answer the entire
+    // 550-day periodic history in one paginated search. Start alongside the
+    // general list. A failed filter request falls back to the bounded scan.
+    const periodic =
+      stock.market === 'KR'
+        ? getWindow(localDayStart(asMs - 550 * DAY, offset), asMs, true)
+            .then((rows) => rows.filter(isPeriodic))
+            .catch(() => null)
+        : null
+    const prefetchPeer = async () => {
+      const code = resolvedMap[stock.symbol]
+      const verifiedCompany = await registry.get('company:' + code)
+      if (verifiedCompany) provider.prefetchPeer(stock, peerPeriod, verifiedCompany)
+    }
+    return { asMs, sinceMs, offset, startDay, getWindow, series, periodic, prefetchPeer }
   }
-  async function periodicHistory({ asMs, offset, getWindow }, known, narrativeIds) {
+  async function periodicHistory({ asMs, offset, getWindow, periodic }, known, narrativeIds) {
+    const filtered = await periodic
+    if (filtered) return { history: sortedUnique([...known, ...filtered]), failed: false }
     let history = [...known],
       cursor = asMs,
       failed = false
@@ -204,16 +325,23 @@ export function createReportEvidenceCollector({
     return { history, failed }
   }
   return {
+    resolveDartCorpCode,
+    registryJson,
     // Verified growth and margin only, for comparing similar companies.
-    async snapshot(stock, { asOf, locale = 'ko' } = {}) {
+    async snapshot(stock, { asOf, locale = 'ko', freshSearch = false } = {}) {
       const ctx = await prepare(stock, stamp(Date.parse(asOf) - 90 * DAY), asOf)
+      if (freshSearch && peerPeriod && stock.market === 'KR') await ctx.prefetchPeer()
       const { history } = await periodicHistory(ctx, [], new Set())
       const selected = selectFinancialFilings(history)
       if (!selected.length) return null
-      const { facts } = await ctx.series.collect(stock, selected, { asOf, locale })
+      const { facts } = await ctx.series.collect(stock, selected, {
+        asOf,
+        locale,
+        snapshotOnly: true
+      })
       return financialSnapshot(facts)
     },
-    async collect(stock, { since, asOf, locale = 'ko' } = {}) {
+    async collect(stock, { since, asOf, locale = 'ko', onSource } = {}) {
       if (
         !date(since) ||
         !date(asOf) ||
@@ -221,11 +349,10 @@ export function createReportEvidenceCollector({
         !['KR', 'US'].includes(stock?.market)
       )
         return fail()
-      const { asMs, sinceMs, offset, startDay, getWindow, series } = await prepare(
-        stock,
-        since,
-        asOf
-      )
+      registry.clear()
+      peerPeriod = null
+      const ctx = await prepare(stock, since, asOf)
+      const { asMs, sinceMs, offset, startDay, getWindow, series } = ctx
       // Scan backwards in bounded 180-day windows. Stop early only when the
       // latest three filings and the latest periodic filing are all known.
       // If no filing was found, the entire requested interval must be checked
@@ -237,7 +364,21 @@ export function createReportEvidenceCollector({
       for (let i = 0; i < 12; i++) {
         const start = Math.max(startDay, localDayStart(cursor - 179 * DAY, offset))
         try {
-          records.push(...(await getWindow(start, cursor)))
+          // For mapped Korean issuers split the first long date range into
+          // disjoint calendar days. Both halves must return every page.
+          if (
+            i === 0 &&
+            stock.market === 'KR' &&
+            dartCorpMap[stock.symbol] &&
+            cursor - start >= 60 * DAY
+          ) {
+            const mid = localDayStart((start + cursor) / 2, offset)
+            const [recent, older] = await Promise.all([
+              getWindow(mid, cursor),
+              getWindow(start, mid - 1)
+            ])
+            records.push(...recent, ...older)
+          } else records.push(...(await getWindow(start, cursor)))
         } catch {
           if (!records.length) return fail()
           issues.push('ERR_REPORT_HISTORY_UNAVAILABLE')
@@ -269,19 +410,73 @@ export function createReportEvidenceCollector({
         fullText = new Map()
       if (chosen.some((f) => Date.parse(f.publishedAt) < sinceMs))
         issues.push('ERR_REPORT_DATE_PRECISION')
-      for (const f of chosen) {
+      const fromHistory = (list) =>
+        periodicHistory(ctx, records.filter(isPeriodic), new Set(list.map((f) => f.id)))
+      // A prepared report contains only official evidence. Never bypass fresh
+      // filing selection, correction checks or the service's evidence validator.
+      const historyTask = fromHistory(chosen).catch(() => null)
+      let fingerprint
+      if (prepared?.accepts(stock.key, locale) && !issues.length) {
+        const past = await historyTask
+        if (!past) return fail()
+        if (!past.failed) {
+          fingerprint = await evidenceFingerprint(stock, locale, asOf, chosen, past.history)
+          if (prepared.read) {
+            const cached = await prepared.read(stock.key, fingerprint, asMs).catch(() => null)
+            if (
+              cached?.coverage?.status === 'ok' &&
+              cached.sources?.length === chosen.length &&
+              chosen.every(
+                (f, i) => f.id === cached.sources[i]?.id && f.url === cached.sources[i].url
+              )
+            )
+              return cached
+          }
+        }
+      }
+      peerPeriod = chosen.find(isPeriodic) || null
+      const loadDocument = async (f) => {
         let document
         // Retry only the same selected official document, never extra filings.
         for (let attempt = 0; attempt < 2 && !document; attempt++) {
           try {
-            const doc = await documents.collect(f)
-            if (doc.id !== f.id || doc.url !== f.url) return fail()
+            const doc = await documentFor(f)
+            if (doc.id !== f.id || doc.url !== f.url) return false
             document = { ...doc, precision: 'date', text: selectFilingWindow(doc.text) }
             fullText.set(f.id, doc.text)
           } catch {
             /* one retry */
           }
         }
+        if (document && Date.parse(document.publishedAt) >= sinceMs) onSource?.(document, f.company)
+        return document
+      }
+      const financials = (selected) =>
+        series
+          .collect(stock, selected, { asOf, locale })
+          .catch((error) => ({ facts: [], issues: [safeIssue(error)] }))
+      // Once the list is known, financial queries and the previous period do
+      // not depend on the text of the current disclosures.
+      const docsTask = Promise.all(chosen.map(loadDocument))
+      const past = await historyTask
+      if (!past) {
+        await docsTask
+        return fail()
+      }
+      const selection = (list) =>
+        selectFinancialFilings(past.history, new Set(list.map((f) => f.id)))
+      const planned = selection(chosen)
+      const seriesTask = financials(planned)
+      const latest = chosen.find(isPeriodic)
+      const previous = latest && selectPreviousFiling(latest, past.history)
+      const previousTask =
+        previous && !chosen.some((f) => f.id === previous.id)
+          ? documentFor(previous).catch(() => null)
+          : null
+      const [docs, initial, prior] = await Promise.all([docsTask, seriesTask, previousTask])
+      for (const [i, f] of chosen.entries()) {
+        const document = docs[i]
+        if (document === false) return fail()
         if (!document) {
           issues.push('ERR_REPORT_FILING_TEXT')
           continue
@@ -290,51 +485,44 @@ export function createReportEvidenceCollector({
         accepted.push(f)
       }
       if (!sources.length) return fail()
-      let company = accepted.find((f) => typeof f.company === 'string')?.company || null
-      let facts = [],
-        financialSources = []
-      // Historical financial-only references are metadata, not extra document
-      // bodies. A failure never turns into a claim that no figures exist.
-      const past = await periodicHistory(
-        { asMs, offset, getWindow },
-        records.filter(isPeriodic),
-        new Set(accepted.map((f) => f.id))
-      )
-      const history = past.history
       if (past.failed) issues.push('ERR_REPORT_FINANCIAL_HISTORY')
-      // What changed in the wording since the previous filing of the same type.
-      // Failure is stated in the report; it does not invalidate the filing.
+      // A failed document can change the number of allowed financial-only
+      // references. Reapply the original selection to the accepted set.
+      const selected = selection(accepted)
+      const result =
+        planned.length === selected.length && planned.every((f, i) => f.id === selected[i].id)
+          ? initial
+          : await financials(selected)
+      const company =
+        accepted.find((f) => typeof f.company === 'string')?.company || result.company || null
+      const facts = result.facts
+      issues.push(...result.issues)
       let comparison = null
-      const latest = accepted.find(isPeriodic)
-      const previous = latest && selectPreviousFiling(latest, history)
-      if (previous) {
-        const { id, title, url, publishedAt } = previous
+      const current = accepted.find(isPeriodic)
+      const compareTo = current && selectPreviousFiling(current, past.history)
+      if (compareTo) {
+        const { id, title, url, publishedAt } = compareTo
         comparison = {
           status: 'unavailable',
-          currentId: latest.id,
+          currentId: current.id,
           previous: { id, title, url, publishedAt },
           changes: []
         }
         try {
-          const text = fullText.get(id) || (await documents.collect(previous)).text
-          comparison.changes = compareWording(fullText.get(latest.id), text)
-          comparison.status = 'ok'
+          const text =
+            fullText.get(id) ||
+            (id === previous?.id ? prior?.text : (await documentFor(compareTo)).text)
+          if (text) {
+            comparison.changes = compareWording(fullText.get(current.id), text)
+            comparison.status = 'ok'
+          }
         } catch {
           /* status stays unavailable */
         }
       }
-      const selected = selectFinancialFilings(history, new Set(accepted.map((f) => f.id)))
-      try {
-        const result = await series.collect(stock, selected, { asOf, locale })
-        facts = result.facts
-        company ||= result.company || null
-        issues.push(...result.issues)
-      } catch (e) {
-        issues.push(safeIssue(e))
-      }
       const used = new Set(facts.flatMap((f) => f.sourceIds || [f.sourceId]))
       const narrative = new Set(sources.map((f) => f.id))
-      financialSources = selected
+      const financialSources = selected
         .filter((f) => used.has(f.id) && !narrative.has(f.id))
         .map(({ id, title, url, publishedAt }) => ({
           id,
@@ -345,7 +533,7 @@ export function createReportEvidenceCollector({
           role: 'financial'
         }))
       if (!facts.length) issues.push('ERR_REPORT_FINANCIALS_UNAVAILABLE')
-      return {
+      const evidence = {
         company,
         sources,
         financialSources,
@@ -353,6 +541,9 @@ export function createReportEvidenceCollector({
         ...(comparison ? { comparison } : {}),
         coverage: { status: issues.length ? 'partial' : 'ok', issues: unique(issues) }
       }
+      if (prepared?.write && fingerprint && !issues.length && comparison?.status !== 'unavailable')
+        await prepared.write(stock.key, fingerprint, asMs, evidence)
+      return evidence
     }
   }
 }

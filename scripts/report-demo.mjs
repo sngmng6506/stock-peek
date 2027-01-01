@@ -117,8 +117,7 @@ function modelAnswer(body) {
   const prompt = JSON.parse(body.messages.at(-1).content)
   const ref = (phrase) => {
     for (const s of prompt.sources)
-      for (const q of s.excerpts)
-        if (q.text.includes(phrase)) return { sourceId: s.id, quoteId: q.id }
+      for (const q of s.excerpts) if (q.text.includes(phrase)) return q.id
     throw new Error('ERR_DEMO_EXCERPT')
   }
   const change = (phrase) =>

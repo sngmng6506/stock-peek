@@ -664,8 +664,49 @@ export function createOfficialSeriesProvider({
     }
     return fail('ERR_FACTS_FETCH')
   }
+  // The primary issuer's quarter is only a scheduling hint. Consume a
+  // response only under the peer's own verified issuer, period, statement
+  // and receipt. A different calendar follows the usual queries.
+  const pending = new Map()
+  const statementKey = (corp, info, scope) => [corp, info.year, info.reportCode, scope].join(':')
+  function statementData(corpCode, info, statement) {
+    const url = new URL(DART)
+    for (const [k, v] of Object.entries({
+      crtfc_key: dartApiKey,
+      corp_code: corpCode,
+      bsns_year: String(info.year),
+      reprt_code: info.reportCode,
+      fs_div: statement
+    }))
+      url.searchParams.set(k, v)
+    return get(url.href)
+  }
   return {
-    async collect(stock, filings, { asOf, locale = 'ko' } = {}) {
+    prefetchPeer(stock, hint, company) {
+      const info = quarterTitle(hint)
+      const corp = dartCorpMap[stock.symbol]
+      if (
+        stock.market !== 'KR' ||
+        !info ||
+        info.month === 12 ||
+        info.year <= 2015 ||
+        !/^\d{8}$/.test(corp || '') ||
+        !dartApiKey ||
+        company?.status !== '000' ||
+        company.stock_code !== stock.symbol ||
+        company.acc_mt !== '12'
+      )
+        return
+      for (const year of [info.year, info.year - 1]) {
+        const period = { ...info, year }
+        const key = statementKey(corp, period, 'CFS')
+        pending.set(
+          key,
+          statementData(corp, period, 'CFS').catch(() => null)
+        )
+      }
+    },
+    async collect(stock, filings, { asOf, locale = 'ko', snapshotOnly = false } = {}) {
       if (!Array.isArray(filings) || filings.length > 6 || !dateValid(asOf?.slice(0, 10)))
         fail('ERR_FACTS_OPTIONS')
       if (stock?.market === 'US') {
@@ -716,17 +757,10 @@ export function createOfficialSeriesProvider({
       const issues = [],
         byScope = { CFS: { facts: [], components: [] }, OFS: { facts: [], components: [] } }
       const query = async (f, statement) => {
-        const info = quarterTitle(f),
-          url = new URL(DART)
-        for (const [k, v] of Object.entries({
-          crtfc_key: dartApiKey,
-          corp_code: corpCode,
-          bsns_year: String(info.year),
-          reprt_code: info.reportCode,
-          fs_div: statement
-        }))
-          url.searchParams.set(k, v)
-        const raw = await get(url.href)
+        const info = quarterTitle(f)
+        const key = statementKey(corpCode, info, statement)
+        const raw = await (pending.get(key) ?? statementData(corpCode, info, statement))
+        if (!raw) fail('ERR_FACTS_FETCH')
         const options = {
           stock,
           corpCode,
@@ -741,24 +775,50 @@ export function createOfficialSeriesProvider({
           components: parseDartFlowComponents(raw, options)
         }
       }
-      const fetchScope = async (statement) => {
+      const fetchScope = async (statement, filings) => {
         let success = 0
-        for (const f of periodic) {
-          try {
-            const part = await query(f, statement)
-            byScope[statement].facts.push(...part.facts)
-            byScope[statement].components.push(...part.components)
-            success++
-          } catch {
+        const parts = await Promise.allSettled(filings.map((f) => query(f, statement)))
+        for (const row of parts) {
+          if (row.status === 'rejected') {
             issues.push('ERR_DART_FACTS_FETCH')
+            continue
           }
+          const part = row.value
+          byScope[statement].facts.push(...part.facts)
+          byScope[statement].components.push(...part.components)
+          success++
         }
         return success
       }
-      const n = await fetchScope('CFS')
+      // Peer cards need only the latest quarter and its same-quarter base.
+      // Check the prior filing too, if present, so disagreements still suppress
+      // a value. Q4 needs cumulative components, so use the full path there.
+      const latest = periodic
+        .map(quarterTitle)
+        .sort((a, b) => b.year - a.year || b.month - a.month)[0]
+      const focused =
+        snapshotOnly && latest.month !== 12
+          ? periodic.filter((f) => quarterTitle(f).month === latest.month)
+          : periodic
+      let n = await fetchScope('CFS', focused)
+      if (focused.length < periodic.length) {
+        const facts = limitQuarterFacts(byScope.CFS.facts)
+        const ends = [latest.year - 1, latest.year].map((y) => quarterDates(y, latest.month).end)
+        if (
+          n === focused.length &&
+          ends.every((end) =>
+            METRICS.every((metric) => facts.some((f) => f.end === end && f.metric === metric))
+          )
+        )
+          return { facts, issues: [], company: name }
+        n += await fetchScope(
+          'CFS',
+          periodic.filter((f) => !focused.includes(f))
+        )
+      }
       const has = (x) => x.facts.length || x.components.length
       // Never mix consolidated and separate values across the series.
-      if (!has(byScope.CFS) && n === periodic.length) await fetchScope('OFS')
+      if (!has(byScope.CFS) && n === periodic.length) await fetchScope('OFS', periodic)
       const scope = has(byScope.CFS) ? byScope.CFS : byScope.OFS
       const all = [...scope.facts, ...deriveDartQ4(scope.components, locale)]
       return { facts: limitQuarterFacts(all), issues: [...new Set(issues)], company: name }

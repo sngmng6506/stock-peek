@@ -266,20 +266,55 @@ export function createReportService({
     if (claim.kind === 'replay') return claim.result
     const asOf = clock.toISOString()
     const periodStart = request.periodStart || new Date(clock.getTime() - 90 * DAY).toISOString()
+    let pendingPeers = null
     let cost = 0,
       uncertain = false,
       attempted = false,
       exceeded = false
+    const recordSearch = (usd) => {
+      const charged = costOf({ costUsd: usd })
+      cost += charged ?? ledger.maxCallMicroUsd
+      if (charged > ledger.maxCallMicroUsd) {
+        uncertain = true
+        exceeded = true
+      }
+    }
+    const onSource = (source, company) => {
+      if (!webContext?.collectPeers || pendingPeers || !safeText(company, 100)) return
+      // Do not spend on a title, a date-only boundary, or an unverified URL.
+      try {
+        checkEvidence(
+          { sources: [source], facts: [], coverage: { status: 'ok', issues: [] } },
+          request.stock,
+          asOf,
+          periodStart
+        )
+      } catch {
+        return
+      }
+      pendingPeers = Promise.resolve()
+        .then(() =>
+          webContext.collectPeers({
+            stock: request.stock,
+            company,
+            locale: request.locale,
+            asOf
+          })
+        )
+        .catch(() => ({ items: [], issues: ['peers'], charge: null }))
+    }
     try {
       const collected = await collector.collect(request.stock, {
         asOf,
         since: periodStart,
-        locale: request.locale
+        locale: request.locale,
+        onSource
       })
       const evidence = checkEvidence(collected, request.stock, asOf, periodStart)
       const company = safeText(collected.company, 100) ? collected.company : request.stock.symbol
       const base = { schemaVersion: 3, asOf, periodStart, company, ...evidence }
       if (!evidence.sources.length) {
+        if (pendingPeers) fail('ERR_REPORT_SOURCE')
         if (!['ok', 'no_new_filings'].includes(evidence.coverage.status))
           fail('ERR_REPORT_SOURCE_UNAVAILABLE')
         const result = { ...base, status: 'no_new_filings' }
@@ -292,84 +327,107 @@ export function createReportService({
         return result
       }
       if (evidence.coverage.status === 'no_new_filings') fail('ERR_REPORT_SOURCE')
-      let feedback = null
       let narrative
-      for (let i = 0; i < 2; i++) {
-        attempted = true
-        let response
-        try {
-          response = await narrate({
-            company,
-            locale: request.locale,
-            memo: request.memo.text,
-            sources: evidence.sources,
-            financialSources: evidence.financialSources,
-            facts: evidence.facts,
-            comparison: evidence.comparison,
-            feedback
-          })
-        } catch (error) {
-          const charged = costOf(error?.usage)
-          if (charged == null) uncertain = true
-          else {
-            cost += charged
-            if (charged > ledger.maxCallMicroUsd) {
-              uncertain = true
-              exceeded = true
-            }
-          }
-          throw error
-        }
-        const charged = costOf(response?.usage)
-        if (charged == null) {
-          uncertain = true
-          fail('ERR_REPORT_COST_UNKNOWN')
-        }
-        cost += charged
-        if (charged > ledger.maxCallMicroUsd) {
-          uncertain = true
-          exceeded = true
-          fail('ERR_REPORT_COST_EXCEEDED')
-        }
-        try {
-          narrative = validateTrialNarrative(response.draft, {
-            memo: request.memo.text,
-            sources: evidence.sources,
-            financialSources: evidence.financialSources,
-            facts: evidence.facts,
-            comparison: evidence.comparison
-          })
-          break
-        } catch (error) {
-          if (i === 1 || !/^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
-          feedback = error.message
-        }
-      }
-      if (!narrative) fail('ERR_REPORT_OUTPUT')
-      // Reference-only news and similar companies. A search failure is shown in
-      // the report and never discards a valid filing report. An unknown charge
-      // is counted at the full per-call limit.
+      let settle = async () => {}
       let web = null
       if (webContext) {
-        const found = await webContext
-          .collect({
-            stock: request.stock,
-            company,
-            locale: request.locale,
-            asOf,
-            finding: bridgeStatement(profitBridge(evidence.facts), request.locale)
-          })
+        const pending = Promise.resolve()
+          .then(() =>
+            webContext.collect({
+              stock: request.stock,
+              company,
+              locale: request.locale,
+              asOf,
+              pendingPeers,
+              finding: bridgeStatement(profitBridge(evidence.facts), request.locale)
+            })
+          )
           .catch(() => null)
-        web = found?.context || { news: [], peers: [], issues: ['news', 'peers'] }
-        for (const usd of found?.charges || Array(webContext.calls || 2).fill(null)) {
-          const charged = costOf({ costUsd: usd })
-          cost += charged ?? ledger.maxCallMicroUsd
+        settle = async () => {
+          const found = await pending
+          web = found?.context || { news: [], peers: [], issues: ['news', 'peers'] }
+          // A news/normalization failure must not discard a completed
+          // peer charge or let a late search outlive settlement.
+          const early = await pendingPeers
+          pendingPeers = null
+          const charges = found?.charges || Array(webContext.calls || 2).fill(null)
+          if (!found?.charges && early) charges[1] = early.charge
+          for (const usd of charges) recordSearch(usd)
+          if (exceeded) fail('ERR_REPORT_COST_EXCEEDED')
+        }
+      }
+      try {
+        let feedback = null,
+          previousDraft = null
+
+        for (let i = 0; i < 2; i++) {
+          attempted = true
+          let response
+          try {
+            response = await narrate({
+              company,
+              locale: request.locale,
+              memo: request.memo.text,
+              sources: evidence.sources,
+              financialSources: evidence.financialSources,
+              facts: evidence.facts,
+              comparison: evidence.comparison,
+              feedback,
+              previousDraft
+            })
+          } catch (error) {
+            const charged = costOf(error?.usage)
+            if (charged == null) uncertain = true
+            else {
+              cost += charged
+              if (charged > ledger.maxCallMicroUsd) {
+                uncertain = true
+                exceeded = true
+              }
+            }
+            // Resolving short citation IDs is also validation. Only a
+            // completed, priced answer can consume the one retry.
+            if (
+              i === 0 &&
+              charged != null &&
+              !exceeded &&
+              error?.message === 'ERR_REPORT_CITATION'
+            ) {
+              feedback = error.message
+              continue
+            }
+            throw error
+          }
+          const charged = costOf(response?.usage)
+          if (charged == null) {
+            uncertain = true
+            fail('ERR_REPORT_COST_UNKNOWN')
+          }
+          cost += charged
           if (charged > ledger.maxCallMicroUsd) {
             uncertain = true
             exceeded = true
             fail('ERR_REPORT_COST_EXCEEDED')
           }
+          try {
+            narrative = validateTrialNarrative(response.draft, {
+              memo: request.memo.text,
+              sources: evidence.sources,
+              financialSources: evidence.financialSources,
+              facts: evidence.facts,
+              comparison: evidence.comparison
+            })
+            break
+          } catch (error) {
+            if (i === 1 || !/^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
+            feedback = error.message
+            if (['ERR_REPORT_ADVICE', 'ERR_REPORT_NUMBER'].includes(feedback))
+              previousDraft = response.draft
+          }
         }
+        if (!narrative) fail('ERR_REPORT_OUTPUT')
+      } finally {
+        await settle()
       }
       const result = {
         ...base,
@@ -385,6 +443,9 @@ export function createReportService({
       })
       return result
     } catch (error) {
+      // Collection can still fail after a valid first document. Await and
+      // settle that search exactly once, even if narration never started.
+      if (pendingPeers) recordSearch((await pendingPeers)?.charge)
       // Unknown upstream charges retain the full reservation. A failed
       // final write also leaves the reservation in place; never make a second call.
       const reserved = ledger.maxCallMicroUsd * reservedCalls
@@ -402,8 +463,8 @@ export function createReportService({
       } catch {
         /* preserve the original error; running reservation remains */
       }
-      if (!attempted && /^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
       if (exceeded) fail('ERR_REPORT_COST_EXCEEDED')
+      if (!attempted && /^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
       if (uncertain) fail('ERR_REPORT_COST_UNKNOWN')
       fail('ERR_REPORT_GENERATION')
     }

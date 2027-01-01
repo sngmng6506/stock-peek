@@ -108,7 +108,7 @@ test('model citation IDs resolve only to exact provided source excerpts', async 
     publishedAt: '2026-01-01',
     text: 'Revenue increased. Operating income declined.'
   }
-  const ref = { sourceId: 's1', quoteId: 'not-a-real-id' }
+  const ref = 'not-a-real-id'
   const draft = {
     title: 'Review',
     summary: 'Review results.',
@@ -178,4 +178,89 @@ test('narrator applies optional price and retention restrictions and records err
   assert.deepEqual(request.provider.max_price, { prompt: 0.1, completion: 0.2, request: 0 })
   assert.equal(request.provider.zdr, true)
   assert.equal(request.usage.include, true)
+})
+
+test('prompt keeps literal evidence for each source, a contrary passage and relevant paired changes within one budget', () => {
+  const rows = Array.from(
+    { length: 60 },
+    (_, i) =>
+      'Revenue and operating income increased due to higher demand and lower inventory costs in business ' +
+      i +
+      '.'
+  )
+  const risk = 'Orion demand could decline if export restrictions tighten.'
+  const sources = ['a', 'b', 'c'].map((id) => ({
+    ...source,
+    id,
+    text: [...rows, risk].join(' [...] ')
+  }))
+  const changes = rows
+    .slice(0, 13)
+    .map((after, i) => ({ id: 'w' + i, kind: 'new', before: null, after }))
+  changes.push({ id: 'w13', kind: 'changed', before: 'Orion orders are stable.', after: risk })
+  const p = buildTrialPrompt({
+    company: 'Example',
+    memo: 'Orion demand',
+    sources,
+    comparison: { changes }
+  })
+  assert.equal(p.sources.flatMap((s) => s.excerpts).length, 14)
+  assert.equal(new Set(p.sources.flatMap((s) => s.excerpts.map((q) => q.id))).size, 14)
+  for (const s of p.sources) {
+    assert.ok(s.excerpts.length >= 2)
+    assert.ok(s.excerpts.some((q) => q.text === risk))
+    for (const q of s.excerpts)
+      assert.ok(sources.find((source) => s.id === source.id).text.includes(q.text))
+  }
+  assert.equal(p.wordingChanges.length, 6)
+  assert.ok(p.wordingChanges.some((c) => c.id === 'w13'))
+})
+
+test('headline evidence must contain the exact product code even if other filings mention it', async () => {
+  const base = { ...source, text: 'HBM demand increased for the company.' }
+  const other = { ...source, id: 'other', text: 'An officer disclosed a change in shares owned.' }
+  const run = async (title, wrong) => {
+    const narrate = createTrialNarrator({
+      model: 'google/gemini-3.5-flash-lite',
+      apiKey: 'test',
+      fetchImpl: async (_url, options) => {
+        const request = JSON.parse(options.body)
+        assert.equal(request.reasoning.effort, 'minimal')
+        const excerpts = JSON.parse(request.messages.at(-1).content).sources.flatMap(
+          (s) => s.excerpts
+        )
+        const q = excerpts.find((e) => e.text.includes('HBM')).id
+        const otherId = excerpts.find((e) => !e.text.includes('HBM')).id
+        assert.deepEqual(
+          new Set(
+            request.response_format.json_schema.schema.properties.citations.properties.title.enum
+          ),
+          new Set([q, otherId])
+        )
+        const reply = {
+          title,
+          summary: 'Demand review',
+          view: { verdict: 'defer', comment: 'Test', memoMarks: [], unverified: '', revision: '' },
+          insight: { drivers: [], breakers: [], wording: [] },
+          citations: {
+            title: wrong ? otherId : q,
+            summary: q,
+            comment: q,
+            unverified: q,
+            revision: q
+          }
+        }
+        return Response.json({
+          usage: { cost: 0.001 },
+          choices: [{ finish_reason: 'stop', message: { content: JSON.stringify(reply) } }]
+        })
+      }
+    })
+    return narrate({ company: 'Company', memo: 'HBM', sources: [other, base] })
+  }
+  await assert.rejects(run('HBM 수요 증가', true), /ERR_REPORT_CITATION/)
+  await assert.rejects(run('HBM4 수요 증가', false), /ERR_REPORT_CITATION/)
+  const good = await run('HBM 수요 증가', false)
+  assert.equal(good.draft.citations.title.sourceId, base.id)
+  assert.equal(good.draft.citations.unverified, null)
 })
