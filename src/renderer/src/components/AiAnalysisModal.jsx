@@ -13,6 +13,7 @@ export default function AiAnalysisModal({ quotes, onClose }) {
   const closeRef = useRef(null)
   const [context, setContext] = useState(null)
   const [selected, setSelected] = useState([])
+  const [includeNote, setIncludeNote] = useState(false)
   const [consent, setConsent] = useState(false)
   const [invite, setInvite] = useState('')
   const [reports, setReports] = useState([])
@@ -107,6 +108,7 @@ export default function AiAnalysisModal({ quotes, onClose }) {
       await window.api.runAiReports({
         consent: true,
         selections,
+        includeNote,
         ...(context.pro ? { creditConsent: true, accountId: context.pro.account?.id } : {})
       })
       await reload()
@@ -303,6 +305,18 @@ export default function AiAnalysisModal({ quotes, onClose }) {
               {!context.stocks.length && <p className="ai-hint">{t('ai.noStocks')}</p>}
             </section>
             <section className="ai-section">
+              <label className="ai-stock-row">
+                <input
+                  type="checkbox"
+                  checked={includeNote}
+                  disabled={locked}
+                  onChange={(e) => {
+                    setIncludeNote(e.target.checked)
+                    setConsent(false)
+                  }}
+                />
+                <span>{t('trial.includeNote')}</span>
+              </label>
               <p className="ai-hint">{t('trial.privacy')}</p>
               <label className="ai-stock-row ai-consent">
                 <input

@@ -127,7 +127,7 @@ function modelAnswer(body) {
     mobile = ref('재고 조정'),
     pricing = ref('분기 단위로')
   return {
-    title: 'HBM은 잘 팔렸지만, 새 공장이 이익을 가져갔다',
+    title: 'HBM 매출은 늘었지만 영업이익은 줄었다',
     summary:
       '회사 측은 HBM 매출이 늘었지만 새 라인의 초기 비용이 영업이익에 영향을 미쳤다고 설명했습니다.',
     view: {
@@ -138,17 +138,17 @@ function modelAnswer(body) {
     insight: {
       drivers: [
         {
-          headline: '새 라인 비용이 매출 증가분을 넘었다',
-          body: '회사는 이익 감소의 주된 이유로 새 라인의 감가상각비와 낮은 수율을 들었습니다. 덜 팔려서 생긴 문제가 아닙니다.',
+          headline: '새 생산라인의 초기 비용이 늘었다',
+          body: '회사는 이익 감소의 주된 이유로 새 라인의 감가상각비와 낮은 수율을 들었습니다.',
           evidence: cost
         },
         {
-          headline: 'HBM 매출은 58% 늘었다',
+          headline: 'HBM 매출은 전년 동기보다 58% 늘었습니다.',
           body: '서버 고객의 주문이 늘었다고 설명합니다.',
           evidence: demand
         },
         {
-          headline: '모바일은 고객 재고가 발목을 잡았다',
+          headline: '모바일 고객의 재고 조정으로 출하량 감소',
           body: '범용 메모리 출하가 줄어 HBM의 성장을 일부 상쇄했습니다.',
           evidence: mobile
         }
@@ -156,8 +156,7 @@ function modelAnswer(body) {
       wording: [
         {
           changeId: change('목표 수준에 도달하지'),
-          meaning:
-            '수율이 “도달”에서 “미달”로 바뀌었습니다. 비용 부담이 더 이어질 수 있다는 뜻입니다.'
+          meaning: '양산 준비 때는 목표를 달성했던 수율이 양산을 시작한 뒤 목표에 못 미쳤습니다.'
         },
         {
           changeId: change('분기 단위로'),
@@ -168,12 +167,12 @@ function modelAnswer(body) {
       breakers: [
         {
           condition: '다음 공시에서도 수율이 목표에 못 미친다고 쓴다',
-          why: '비용 증가가 초기 문제가 아니라 구조적인 문제라는 뜻이어서, 수요가 늘어도 이익이 늘기 어렵습니다.',
+          why: '초기 가동 비용이 일시적인지 판단하려면 수율과 비용 추이를 함께 볼 필요가 있습니다.',
           evidence: cost
         },
         {
           condition: '분기별 재협상 뒤 HBM 판매 가격이 낮아졌다고 밝힌다',
-          why: '판매량이 늘어도 매출과 이익이 함께 는다는 연결이 끊어집니다.',
+          why: '판매량이 늘어도 가격이 하락하면 매출 증가 폭이 작아질 수 있습니다.',
           evidence: pricing
         }
       ]
@@ -252,7 +251,7 @@ export const demoOptions = {
   demo: true,
   web: true,
   locale: 'ko',
-  memo: 'AI 서버로 HBM 수요가 늘어 매출과 이익도 함께 늘 것이다',
+  memo: 'AI 서버용 HBM 주문이 늘면 매출과 영업이익이 함께 늘어날 것 같다.',
   stock: { market: 'US', symbol: 'TEST', key: 'US:TEST' }
 }
 export const demoConfig = {

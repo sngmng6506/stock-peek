@@ -230,7 +230,10 @@ test('Desktop requires account-specific credit consent and retries a lost respon
     printPdf: async () => Buffer.from('%PDF-1.7\n/Type /Pages /Count 1\n/Type /Page\n%%EOF'),
     fetchImpl: async (url, init) => {
       assert.equal(url, endpoint)
-      assert.doesNotMatch(init.body, /7654321|creditConsent|accountId|memo|versionId|expectedText/)
+      assert.doesNotMatch(
+        init.body,
+        /7654321|creditConsent|accountId|memo|versionId|expectedText|includeNote|HBM/
+      )
       const res = await x.fetchImpl(url, init)
       if (++attempts === 1) throw Error('lost response')
       return res
@@ -250,7 +253,12 @@ test('Desktop requires account-specific credit consent and retries a lost respon
   assert.equal((await runner.run(input, 'ko')).items[0].status, 'failed')
   const calls = x.calls()
   assert.deepEqual(await x.credits(), { available: 0, pending: 0 })
-  assert.equal((await runner.run(input, 'ko')).items[0].status, 'generated')
+  assert.equal(
+    (await runner.run({ ...input, includeNote: true }, 'ko')).items[0].status,
+    'generated'
+  )
+  assert.equal(saved.localContext.note.text, demoOptions.memo)
+  assert.match(trialReportHtml(saved), /내가 기록한 생각/)
   assert.equal(saved.schemaVersion, 3)
   assert.equal(x.calls(), calls)
   assert.deepEqual(state.get().pending, {})

@@ -302,6 +302,7 @@ export default {
   'trial.activate': '이 기기 활성화',
   'trial.activated': '이 기기를 활성화했습니다.',
   'trial.noMemo': '저장된 관점 메모 없음',
+  'trial.includeNote': '리포트와 PDF에 종목별 최신 메모와 관련 공시를 나란히 표시',
   'trial.privacy':
     '종목, 언어, 직전 점검 시각과 요청 번호를 서버에 보냅니다. AI는 공개 자료를 분석합니다. 메모·보유 수량·평단가·활동 이력은 이 PC에만 남습니다.',
   'trial.consent': '위 정보를 외부 분석과 AI 처리에 보내는 데 동의합니다.',

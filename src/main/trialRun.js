@@ -1,4 +1,5 @@
-// Only stock keys are selected. Personal notes are never read or locked.
+// Only the local report snapshot can contain the optional note.
+import { versionDay } from '../shared/viewNotes.js'
 import { createHash } from 'node:crypto'
 import { errorCodeOf } from '../shared/errors.js'
 import { buildTrialJobs, renderLevels, trialReportHtml } from '../shared/trialLocal.js'
@@ -7,6 +8,7 @@ import { requestTrial } from '../shared/trialClient.js'
 
 export function createTrialRunner({
   getItems,
+  views,
   getHistory,
   reports,
   state: defaultState,
@@ -68,6 +70,13 @@ export function createTrialRunner({
       locale,
       now: now()
     })
+    // Snapshot before the first await, outside the wire payload and retry fingerprint.
+    if (input.includeNote === true) {
+      for (const { stock, localContext } of jobs) {
+        const latest = views.get(stock.market, stock.symbol).at(-1)
+        if (latest?.text) localContext.note = { text: latest.text, date: versionDay(latest) }
+      }
+    }
     progress = {
       running: true,
       unread: false,

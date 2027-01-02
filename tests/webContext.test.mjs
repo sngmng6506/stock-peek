@@ -324,9 +324,9 @@ test('keyless demo runs the whole local pipeline on fictional responses', async 
   assert.equal(result.comparison.status, 'ok')
   const html = trialReportHtml(result)
   for (const s of [
-    '함께 볼 회사',
-    '지난 공시와 달라진 말',
-    '다음 공시에서 확인할 조건',
+    '동종 기업 비교',
+    '지난 공시와 달라진 점',
+    '다음 공시에서 확인할 점',
     '감가상각비'
   ])
     assert.ok(html.includes(s), s)
@@ -339,7 +339,7 @@ test('keyless demo runs the whole local pipeline on fictional responses', async 
   assert.deepEqual(plain.narrative, result.narrative)
   assert.doesNotMatch(html, /나의 투자 관점|이 관점이 틀렸다고 볼 조건|PRIVATE TEST/)
   assert.equal(plain.narrative.view.verdict, 'defer')
-  assert.match(trialReportHtml(plain), /다음 공시에서 확인할 조건/)
+  assert.match(trialReportHtml(plain), /다음 공시에서 확인할 점/)
 })
 
 test('local command explains each AI failure without exposing the key', async () => {
@@ -631,5 +631,27 @@ test('retry a priced citation rejection once, never retry an unknown charge', as
     else await assert.rejects(result, /ERR_REPORT_COST_UNKNOWN/)
     assert.equal(entry.costMicroUsd, known ? 30000 : 200000)
     assert.equal(attempts, known ? 2 : 1)
+  }
+})
+
+test('local comparison pairs a note with cited findings and keeps private markup inert', async () => {
+  const { result } = await generateReport({
+    options: demoOptions,
+    config: demoConfig,
+    fetchImpl: demoFetch,
+    now: demoNow
+  })
+  const render = (text, locale = 'ko') =>
+    trialReportHtml({ ...result, locale, localContext: { note: { text, date: '2026-09-15' } } })
+  assert.doesNotMatch(trialReportHtml(result), /class="note-pair"/)
+  const pair = render(demoOptions.memo).match(/<section class="note-pair">(.*?)<\/section>/s)[1]
+  assert.match(pair, /HBM 매출은 전년 동기보다 58%/)
+  assert.match(pair, /회사 전체 영업이익은 전년 동기보다 4.5% 줄었습니다/)
+  assert.match(pair, /href="#src-/)
+  assert.match(render('항공유 가격'), /직접 관련된 내용/)
+  for (const lang of ['ko', 'ja', 'en', 'ar']) {
+    const html = render('<script>alert(1)</script>', lang)
+    assert.match(html, /&lt;script&gt;/)
+    assert.doesNotMatch(html, /<script>|class="verdict"/)
   }
 })

@@ -527,6 +527,7 @@ async function main() {
   })
   if (!options.demo) out('생성 시간(PDF 제외) ' + ((Date.now() - started) / 1000).toFixed(2) + '초')
   if (result.status === 'no_new_filings') return out('최근 90일 동안 새 공시가 없습니다.')
+  if (options.demo) result.localContext = { note: { text: demoOptions.memo, date: '2026-09-15' } }
   await mkdir('.private', { recursive: true })
   const stamp = result.asOf.slice(0, 19).replace(/[-:]/g, '').replace('T', '-')
   const base = resolve(

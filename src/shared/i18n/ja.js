@@ -304,6 +304,7 @@ export default {
   'trial.activate': 'この端末を有効化',
   'trial.activated': 'この端末を有効化しました。',
   'trial.noMemo': '保存済みの見方メモはありません',
+  'trial.includeNote': 'レポートとPDFに銘柄ごとの最新メモと関連する開示内容を並べて表示',
   'trial.privacy':
     '銘柄、言語、前回の確認時刻とリクエストIDをサーバーに送ります。AIは公開資料を分析します。メモ、保有数量、平均取得単価、履歴はこのPCにのみ残ります。',
   'trial.consent': '上記の情報を外部分析とAI処理に送ることに同意します。',

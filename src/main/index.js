@@ -197,6 +197,7 @@ async function proStatus() {
 }
 const trialConfig = trialConfigFromEnv(process.env)
 const trialRunner = createTrialRunner({
+  views,
   getItems,
   getHistory: () => exportActivity().activityHistory,
   reports,

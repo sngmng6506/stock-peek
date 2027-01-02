@@ -161,7 +161,7 @@ v3는 종목·언어·기간·요청 ID만 분석 입력으로 허용한다. 메
 | `ai:get-context`                            | invoke          | 지원 종목·활성화 상태·진행 상태           |
 | `ai:activate`                               | invoke          | 초대 코드 / 활성화 상태                             |
 | `ai:reset-session`                          | invoke          | 로컬 초대 세션 초기화. 실행·미확정 요청 중에는 거부 |
-| `ai:run`                                    | invoke          | 선택한 종목·동의 / 진행 결과                   |
+| `ai:run`                                    | invoke          | 선택한 종목·동의·로컬 메모 표시 여부(includeNote) / 진행 결과                   |
 | `ai:get-progress`, `ai:ack-results`         | invoke          | 진행 상태 조회·읽음 처리                            |
 | `ai:trial-progress`                         | main → renderer | 진행 상태 변경                                      |
 | `ai:abandon-pending`, `ai:reset-checkpoint` | invoke          | 종목 키 / 미확정 요청 포기·조회 기준 시점 초기화    |

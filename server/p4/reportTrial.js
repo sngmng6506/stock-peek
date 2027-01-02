@@ -847,9 +847,9 @@ const insightText = {
     marginChange: '이익률 변화',
     period: '기준',
     why: '이익은 왜 변했나',
-    wording: '지난 공시와 달라진 말',
+    wording: '지난 공시와 달라진 점',
     breakers: '이 관점이 틀렸다고 볼 조건',
-    watch: '다음 공시에서 확인할 조건',
+    watch: '다음 공시에서 확인할 점',
     supports: '관점과 맞음',
     challenges: '관점과 어긋남',
     neutral: '참고',
@@ -1161,7 +1161,101 @@ const tag = (kind, label) => '<span class="tag tag-' + kind + '">' + esc(label) 
 
 // Fixed one-page order: conclusion, my view beside the numbers, causes, changed
 // wording, conditions that would prove the view wrong, then reference material.
+// Only use cited, validated findings. Word overlap selects a passage locally,
+// never a recommendation or a claim that the writer has changed their mind.
+const noteLabels = {
+  ko: [
+    '내가 기록한 생각',
+    '공시를 읽고 다시 볼 점',
+    '이 메모와 직접 관련된 내용은 이번 공시 요약에서 찾지 못했습니다.'
+  ],
+  en: [
+    'My earlier note',
+    'What the filings show',
+    'No matching passage was found in this filing summary.'
+  ],
+  ja: [
+    '以前のメモ',
+    '開示資料から見直すポイント',
+    '今回の開示要約にはメモに関連する記述が見つかりませんでした。'
+  ],
+  ar: ['ملاحظتي السابقة', 'ما تظهره الإفصاحات', 'لم نجد في ملخص الإفصاح ما يرتبط بهذه الملاحظة.']
+}
+function noteComparison(note, n, comparison, b, lang, ids, cite) {
+  if (typeof note?.text !== 'string' || !note.text.trim() || length(note.text) > 150) return ''
+  const [left, right, missing] = noteLabels[lang]
+  const date = /^\d{4}-\d\d-\d\d$/.test(note.date) ? ' · ' + note.date : ''
+  const normalize = (s) => clean(s).toLowerCase()
+  const terms = new Set(
+    normalize(note.text).match(/[a-z][a-z0-9.-]+|[가-힣]{2,}|[一-龥]{2,}|[ء-ي]{3,}/gu) || []
+  )
+  const score = (s) => {
+    const haystack = normalize(s)
+    let total = 0
+    for (const token of terms) {
+      const term = token.replace(
+        /^([가-힣]{2,})(?:에서|으로|이|가|을|를|은|는|과|와|도|의)$/u,
+        '$1'
+      )
+      if (
+        /^(the|and|for|will|with|that|this|from|같다|것이다|이번|회사|생각|منذ|على|هذا|التي)$/u.test(
+          term
+        )
+      )
+        continue
+      if (/^(가격|변화|증가|감소|성장|price|growth|change|価格|سعر)$/u.test(term)) continue
+      if (haystack.includes(term)) total += /[a-z]/.test(term) ? 4 : 2
+    }
+    return total
+  }
+  const candidates = n.insight.drivers.map((d) => ({
+    score: 3 * score(d.headline) + score(d.body) + score(d.evidence.quote),
+    html: esc(d.headline) + cite(d.evidence)
+  }))
+  for (const w of n.insight.wording) {
+    const c = comparison?.changes.find((x) => x.id === w.changeId)
+    if (c)
+      candidates.push({
+        score: 3 * score(w.meaning) + score([c.before, c.after].join(' ')),
+        html: esc(w.meaning) + sourceLinks(ids, [comparison.previous.id, comparison.currentId])
+      })
+  }
+  const best = candidates.sort((a, b) => b.score - a.score)[0]
+  const lines = best?.score ? [best.html] : []
+  if (b && /이익|수익성|profit|earnings|利益|ربح|أرباح/iu.test(note.text)) {
+    let statement = bridgeStatement(b, lang)
+    if (lang === 'ko' && b.before > 0 && b.after > 0) {
+      const rate = (100 * (b.after - b.before)) / b.before
+      if (Number.isFinite(rate) && Math.abs(rate) >= 0.05) {
+        const period = b.basis === 'yoy' ? '전년 동기' : '직전 분기'
+        statement =
+          '회사 전체 영업이익은 ' +
+          period +
+          '보다 ' +
+          Math.abs(rate).toFixed(1) +
+          '% ' +
+          (rate > 0 ? '늘었습니다.' : '줄었습니다.')
+      }
+    }
+    if (statement) lines.push(esc(statement) + sourceLinks(ids, b.sourceIds))
+  }
+  return (
+    '<section class="note-pair"><div><b>' +
+    left +
+    '<small>' +
+    esc(date) +
+    '</small></b><bdi>' +
+    esc(note.text) +
+    '</bdi></div><div><b>' +
+    right +
+    '</b>' +
+    (lines.join(' ') || missing) +
+    '</div></section>'
+  )
+}
+
 function insightBody({
+  note,
   n,
   ctx,
   comparison,
@@ -1341,7 +1435,9 @@ function insightBody({
     '<p class="deck">' +
     esc(n.summary) +
     cite(n.citations.summary) +
-    '</p><div class="paper"><main>' +
+    '</p>' +
+    noteComparison(note, n, comparison, b, lang, ids, cite) +
+    '<div class="paper"><main>' +
     causes +
     said +
     '</main><aside>' +
@@ -1601,7 +1697,7 @@ function localHistory(local, e) {
 const webLabels = {
   ko: {
     news: '관련 뉴스',
-    peers: '함께 볼 회사',
+    peers: '동종 기업 비교',
     note: '웹 검색 참고 자료 · 공시 판단에는 쓰지 않음 · 추천 아님',
     undated: '날짜 미확인',
     none: '확인된 항목 없음',
@@ -1982,6 +2078,7 @@ export function renderTrialReport({
   const web = normalizeWebContext(webContext)
   const body = n.insight
     ? insightBody({
+        note: ctx.memo ? null : localContext?.note,
         n,
         ctx,
         comparison,
@@ -2075,6 +2172,7 @@ export function renderTrialReport({
     '.sources ol{padding-inline-start:16px;margin:3px 0}.sources a{color:inherit;text-decoration:underline}sup{font-size:6pt;line-height:0;color:#5a606b}a{color:inherit}' +
     '.mast{display:flex;justify-content:space-between;align-items:baseline;border-top:3px solid #15171c;border-bottom:1px solid #15171c;padding:4px 0 5px;font-size:8.5pt;color:#5a606b}.mast span{flex:1}.mast span:last-child{text-align:end}.mast b{font:900 15pt/1.2 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;color:#15171c}' +
     '.headline{font-size:24pt;line-height:1.25;margin:8px 0 4px;text-wrap:balance}.deck{font-size:10.5pt;line-height:1.55;margin:0 0 7px;color:#33373f}' +
+    '.note-pair{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);background:#f2f5fa;padding:9px 12px;margin:8px 0 10px;line-height:1.5;font-size:10pt;overflow-wrap:anywhere;break-inside:avoid}.note-pair>div{padding-inline-end:12px}.note-pair>div+div{padding-inline:14px 0;border-inline-start:1px solid #c5cfdf}.note-pair b{display:block;color:#204a83;margin-bottom:3px}.note-pair small{font-weight:400;color:#526379}' +
     '.paper{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);border-top:1px solid #15171c;padding-top:8px}.paper main{padding-inline-end:5mm}.paper aside{border-inline-start:1px solid #cfd3d9;padding-inline-start:5mm}.paper h2,.strip h2{font:900 12.5pt/1.4 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;margin:0 0 4px}' +
     '.story+.story,.rail-block+.rail-block{border-top:1px solid #15171c;margin-top:9px;padding-top:7px}.article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 5mm;margin-top:6px}.item{line-height:1.5}.item:first-child{grid-column:1/-1}.item:first-child b{font-size:10.8pt}.item+.item{border-top:1px solid #cfd3d9;padding-top:4px}.item p{margin:0 0 1px}' +
     '.rail-block.boxed{background:#f3f4f6;padding:6px 9px}.paper .fix{font-size:11pt;line-height:1.5;margin-top:4px}.rail-block.boxed+.rail-block{border-top:0}.paper .mine{border:0;padding:0}.paper .legend span{margin-inline-start:8px}.paper .memo{font-size:12.5pt;line-height:1.55;margin:2px 0}.paper .memo.long{font-size:11pt}.paper .op,.paper .verdict,.paper .why{display:block;width:auto;margin-top:2px}.paper .verdict{font-size:15pt}' +

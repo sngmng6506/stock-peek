@@ -304,6 +304,7 @@ export default {
   'trial.activate': 'Activate this device',
   'trial.activated': 'This device is activated.',
   'trial.noMemo': 'No saved perspective memo',
+  'trial.includeNote': 'Show my latest note alongside related filings in the report and PDF',
   'trial.privacy':
     'We send the stock, language, last check time and request ID to the server. AI analyzes public sources. Notes, holdings, average cost and activity stay on this PC.',
   'trial.consent': 'I agree to send the information above for external analysis and AI processing.',
