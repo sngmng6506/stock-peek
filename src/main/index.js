@@ -49,7 +49,6 @@ import { renderReportHtml } from '../shared/reportHtml.js'
 import { trialConfigFromEnv } from '../shared/trialClient.js'
 import { trialReportHtml, canTrialStock } from '../shared/trialLocal.js'
 import { countPdfPages } from '../shared/trialPdf.js'
-import { versionDay } from '../shared/viewNotes.js'
 import { apiOriginFromEnv, createProClient, isCheckoutUrl } from '../shared/proClient.js'
 import { getSession, setSession, clearSession } from './proSession.js'
 import { trialState, accountState } from './trialStateStore.js'
@@ -199,7 +198,6 @@ async function proStatus() {
 const trialConfig = trialConfigFromEnv(process.env)
 const trialRunner = createTrialRunner({
   getItems,
-  views,
   getHistory: () => exportActivity().activityHistory,
   reports,
   state: trialState,
@@ -928,9 +926,6 @@ app.whenReady().then(() => {
     }
   })
 
-  // The renderer receives only the memo versions and stock keys needed for
-  // selection. Holdings and prior notes are read and rendered only in main.
-
   let accountBusy = false
   function registerPro(channel, handler) {
     ipcMain.handle(channel, async (...args) => {
@@ -999,12 +994,7 @@ app.whenReady().then(() => {
       stocks: getItems().map(({ market, symbol }) => ({
         market,
         symbol,
-        supported: canTrialStock({ market, symbol }),
-        versions: canTrialStock({ market, symbol })
-          ? views
-              .get(market, symbol)
-              .map((v) => ({ id: v.id, text: v.text, date: versionDay(v), used: v.used === true }))
-          : []
+        supported: canTrialStock({ market, symbol })
       })),
       analysis: status
         ? { active: !!(status.reports && status.account?.id) }
@@ -1035,17 +1025,6 @@ app.whenReady().then(() => {
   ipcMain.handle('ai:ack-results', () => trialRunner.acknowledge())
   ipcMain.handle('ai:abandon-pending', (_e, key) => trialRunner.abandon(key))
   ipcMain.handle('ai:reset-checkpoint', (_e, key) => trialRunner.resetCheckpoint(key))
-  ipcMain.handle('ai:open-sample', async () => {
-    const file = resourcePath('trial-sample-' + resolveLanguage() + '.pdf')
-    try {
-      await stat(file)
-      const error = await shell.openPath(file)
-      if (error) throw new Error()
-      return true
-    } catch {
-      throw new Error('ERR_TRIAL_SAMPLE')
-    }
-  })
   ipcMain.handle('ai:list-reports', () => reports.list())
   ipcMain.handle('ai:open-report', async (_event, id) => {
     const { report } = reports.get(id)
@@ -1073,33 +1052,6 @@ app.whenReady().then(() => {
     } catch (error) {
       throw codedError(error, 'ERR_REPORT_PDF')
     }
-  })
-  ipcMain.handle('ai:apply-revision', (_event, id) => {
-    const entry = reports.get(id)
-    if (entry.report.schemaVersion !== 3) throw new Error('ERR_TRIAL_VERSION')
-    // Revalidate the stored report before using its suggested text.
-    reportHtml(entry.report)
-    const { stock, narrative } = entry.report
-    const revision = narrative?.view?.revision
-    if (
-      !['revise', 'reset'].includes(narrative?.view?.verdict) ||
-      !revision ||
-      !getItems().some((s) => s.market === stock.market && s.symbol === stock.symbol)
-    )
-      throw new Error('ERR_TRIAL_VERSION')
-    const day = new Intl.DateTimeFormat(getLanguageInfo(resolveLanguage()).locale, {
-      month: 'short',
-      day: 'numeric',
-      calendar: 'gregory',
-      numberingSystem: 'latn'
-    }).format(new Date(entry.createdAt))
-    const reason = Array.from(t('view.reportReason', { v: day }))
-      .slice(0, 40)
-      .join('')
-    if (views.get(stock.market, stock.symbol).at(-1)?.text === revision)
-      return { status: 'unchanged' }
-    views.saveDraft(stock.market, stock.symbol, [{ text: revision, reason }])
-    return { status: 'saved' }
   })
   ipcMain.handle('ai:delete-report', (_event, id) => reports.remove(id))
 

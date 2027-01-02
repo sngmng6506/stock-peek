@@ -119,7 +119,7 @@ function d1Fixture() {
   return { db, adapter }
 }
 
-test('local report jobs send only the explicitly selected version; private context stays local', () => {
+test('local report jobs exclude all memo versions; private context stays local', () => {
   const jobs = buildTrialJobs({
     items: [{ market: 'US', symbol: 'TEST', quantity: 918273, avgPrice: 765432 }],
     notes: {
@@ -139,14 +139,13 @@ test('local report jobs send only the explicitly selected version; private conte
     now: at
   })
   assert.equal(jobs.length, 1)
-  assert.equal(jobs[0].memo.text, memo.text)
+  assert.equal(jobs[0].memo, undefined)
   assert.equal(jobs[0].localContext.quantity, '918,273')
-  assert.equal(jobs[0].localContext.history[0].text, 'PRIVATE PREVIOUS VERSION')
+  assert.equal(jobs[0].localContext.history, undefined)
   const body = buildTrialBody({ ...jobs[0], requestId, periodStart: since })
   assert.deepEqual(body, {
     schemaVersion: 3,
     stock,
-    memo,
     locale: 'en',
     periodStart: since,
     requestId
@@ -155,17 +154,7 @@ test('local report jobs send only the explicitly selected version; private conte
     JSON.stringify(body),
     /918273|765432|PRIVATE|private reason|forged|localContext/
   )
-  assert.throws(
-    () =>
-      buildTrialJobs({
-        items: [{ market: 'US', symbol: 'TEST' }],
-        notes: { 'US:TEST': [{ id: 'v', text: 'memo', editedAt: at }] },
-        selections: [{ key: 'US:TEST', versionId: 'forged' }],
-        locale: 'en',
-        now: at
-      }),
-    /ERR_TRIAL_VERSION/
-  )
+  assert.deepEqual(buildTrialBody({ ...wire(), memo: { text: 'PRIVATE' } }), body)
 })
 
 test('report request, validation and local rendering work without revealing local context', async () => {
@@ -194,9 +183,10 @@ test('report request, validation and local rendering work without revealing loca
       history: [{ version: 'v1', date: '2026-12-01', text: '<script>private</script>' }]
     }
   })
-  assert.match(html, /Revenue evidence/)
+  assert.match(html, /Revenue review/)
+  assert.doesNotMatch(html, /Revenue evidence|Fits my view/)
   assert.match(html, /918,273/)
-  assert.match(html, /&lt;script&gt;private&lt;\/script&gt;/)
+  assert.doesNotMatch(html, /&lt;script&gt;private&lt;\/script&gt;/)
   assert.doesNotMatch(html, /<script[\s>]/i)
   assert.match(html, /www\.sec\.gov/)
 })
@@ -491,7 +481,7 @@ test(
       assert.equal(calls.model.length, 1, 'replay must not call the model again')
       assert.equal(calls.text.length, 1, 'replay must not refetch source')
       await assert.rejects(
-        service('test-subject', buildTrialBody({ ...wire(), memo: { text: 'Changed' } })),
+        service('test-subject', buildTrialBody({ ...wire(), locale: 'ko' })),
         /ERR_REPORT_CONFLICT/
       )
       assert.throws(
@@ -650,6 +640,7 @@ test(
       assert.equal(activated.status, 200)
       assert.equal(activated.headers.get('cache-control'), 'no-store')
       assert.equal((await call({ ...buildTrialBody(wire()), quantity: 999 })).status, 400)
+      assert.equal((await call({ ...buildTrialBody(wire()), memo })).status, 400)
       assert.equal(evidenceCalls, 0)
       assert.equal(modelCalls, 0)
       const one = await call(buildTrialBody(wire()))
@@ -660,10 +651,7 @@ test(
       const replay = await call(buildTrialBody(wire()))
       assert.equal(replay.status, 200)
       assert.deepEqual(await replay.json(), oneJson)
-      assert.equal(
-        (await call(buildTrialBody({ ...wire(), memo: { text: 'changed' } }))).status,
-        409
-      )
+      assert.equal((await call(buildTrialBody({ ...wire(), locale: 'ko' }))).status, 409)
       assert.equal(evidenceCalls, 1)
       assert.equal(modelCalls, 1)
       assert.equal(networkCalls, 0)
@@ -911,9 +899,9 @@ test('desktop retry after a lost response reuses the request and does not regene
   assert.equal(attempts, 2)
   assert.equal(savedReports.length, 1)
   assert.equal(savedReports[0].renderLevel, 1)
-  assert.equal(savedReports[0].localContext.history[0].text, 'PRIVATE PREVIOUS VERSION')
+  assert.equal(savedReports[0].localContext.history, undefined)
   assert.equal(state.get().pending[stock.key], undefined)
-  assert.equal(used.length, 2)
+  assert.equal(used.length, 0)
   assert.ok(notifications.some((n) => n.running))
   assert.equal(runner.acknowledge().unread, false)
 })
@@ -1005,7 +993,7 @@ test(
   }
 )
 
-test('one targeted repair keeps the evidence and verdict, settles both calls and rejects a second bad number', async () => {
+test('one targeted repair keeps evidence and a neutral result, settles both calls and rejects a second bad number', async () => {
   const { collector } = secFixture()
   for (const invalid of [false, true]) {
     const calls = []
@@ -1067,7 +1055,7 @@ test('one targeted repair keeps the evidence and verdict, settles both calls and
     else {
       const r = await result
       assert.equal(r.narrative.title, 'Revenue')
-      assert.equal(r.narrative.view.verdict, 'maintain')
+      assert.equal(r.narrative.view.verdict, 'defer')
       assert.equal(r.narrative.insight.drivers[0].body, 'Revenue was reported.')
       assert.equal(r.narrative.insight.drivers[0].evidence.sourceId, source.id)
     }

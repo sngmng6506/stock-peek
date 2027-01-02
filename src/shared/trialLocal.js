@@ -1,7 +1,6 @@
 // Local-only report context. Never spread this object into an HTTP request.
 import { getMarket } from './markets.js'
 import { getLanguageInfo, isSupportedLanguage } from './languages.js'
-import { versionDay } from './viewNotes.js'
 import { ANALYSIS_MARKETS } from './reportClient.js'
 import { renderTrialReport } from './trialReport.js'
 import { reportText, selectGlossary } from './glossary.js'
@@ -12,7 +11,6 @@ function fail(code) {
   throw new Error(code)
 }
 const isKey = (item) => item.market + ':' + item.symbol
-const cut = (s, n) => Array.from(s).slice(0, n).join('')
 
 // The report providers support Korean six-digit equities and SEC-listed US
 // symbols only; the quote widget also supports symbols outside that set.
@@ -55,7 +53,7 @@ function formatDay(raw, locale) {
   }).format(new Date(raw))
 }
 
-function localContext(item, versions, index, history, locale, now) {
+function localContext(item, history, locale, now) {
   const context = {}
   const number = new Intl.NumberFormat(locale, {
     numberingSystem: 'latn',
@@ -76,33 +74,17 @@ function localContext(item, versions, index, history, locale, now) {
   const observed = observationDay(history, isKey(item))
   if (observed)
     context.observedSince = formatDay(observed.date, locale) + (observed.before ? ' ≤' : '')
-  if (index >= 0) {
-    context.version = 'v' + (index + 1)
-    context.memoDate = versionDay(versions[index])
-    if (index < versions.length - 1) context.latestVersion = 'v' + versions.length
-    context.history = versions
-      .slice(0, index)
-      .reverse()
-      .slice(0, 2)
-      .map((v, i) => ({
-        version: 'v' + (index - i),
-        date: versionDay(v),
-        text: cut(v.text, 34) + (Array.from(v.text).length > 34 ? '…' : ''),
-        reason: v.reason || ''
-      }))
-  }
   // A report is a snapshot; date/time is fixed before asking the server.
   context.snapshotAt = now
   return context
 }
 
 /**
- * selections = [{key, versionId: string|null}]. All values are revalidated from
+ * selections = [{key}]. All values are revalidated from
  * the main-process store. No renderer-supplied text/holdings/history is trusted.
  */
 export function buildTrialJobs({
   items,
-  notes = {},
   history = null,
   selections,
   locale,
@@ -126,18 +108,10 @@ export function buildTrialJobs({
     const market = getMarket(item?.market)
     if (!item || !market || !canTrialStock(item) || used.has(key)) fail('ERR_TRIAL_SELECTION')
     used.add(key)
-    const versions = Array.isArray(notes[key]) ? notes[key] : []
-    const index =
-      selection.versionId == null ? -1 : versions.findIndex((v) => v.id === selection.versionId)
-    if ((versions.length && index < 0) || (!versions.length && selection.versionId != null))
-      fail('ERR_TRIAL_VERSION')
-    const memo = index < 0 ? '' : versions[index].text
-    if (typeof memo !== 'string' || Array.from(memo).length > 150) fail('ERR_TRIAL_VERSION')
     return {
       stock: { market: item.market, symbol: item.symbol, key },
-      memo: { text: memo },
       locale,
-      localContext: localContext(item, versions, index, history, numberLocale, now)
+      localContext: localContext(item, history, numberLocale, now)
     }
   })
 }
@@ -203,7 +177,7 @@ export function trialReportHtml(report) {
     company: report.company,
     asOf: report.asOf,
     locale: report.locale,
-    memo: report.memo.text,
+    memo: report.memo?.text ?? '',
     facts: report.facts,
     sources: report.sources,
     financialSources: report.financialSources || [],

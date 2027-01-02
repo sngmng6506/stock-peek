@@ -13,7 +13,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
   const closeRef = useRef(null)
   const [context, setContext] = useState(null)
   const [selected, setSelected] = useState([])
-  const [versions, setVersions] = useState({})
   const [consent, setConsent] = useState(false)
   const [invite, setInvite] = useState('')
   const [reports, setReports] = useState([])
@@ -32,9 +31,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
     if (initial) {
       const available = ctx.stocks.filter((s) => s.supported)
       setSelected(available.slice(0, TRIAL_MAX_STOCKS).map(keyOf))
-      setVersions(
-        Object.fromEntries(available.map((s) => [keyOf(s), s.versions.at(-1)?.id || null]))
-      )
     }
   }
 
@@ -49,9 +45,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
         setProgress(ctx.progress)
         const available = ctx.stocks.filter((s) => s.supported)
         setSelected(available.slice(0, TRIAL_MAX_STOCKS).map(keyOf))
-        setVersions(
-          Object.fromEntries(available.map((s) => [keyOf(s), s.versions.at(-1)?.id || null]))
-        )
         // Opening the panel acknowledges the badge, not the reports themselves.
         window.api.acknowledgeAiReports().catch(() => {})
       })
@@ -97,11 +90,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
           : current
     )
   }
-  function chooseVersion(key, id) {
-    setVersions((current) => ({ ...current, [key]: id }))
-    setConsent(false)
-    setNotice('')
-  }
   function activate() {
     return action(async () => {
       const code = invite.trim()
@@ -113,12 +101,7 @@ export default function AiAnalysisModal({ quotes, onClose }) {
   }
   function generate() {
     if (!context || !consent || !selected.length || progress.running) return
-    const selections = selected.map((key) => {
-      const stock = context.stocks.find((s) => keyOf(s) === key)
-      const versionId = versions[key] || null
-      const version = stock?.versions.find((v) => v.id === versionId)
-      return { key, versionId, expectedText: version?.text || '' }
-    })
+    const selections = selected.map((key) => ({ key }))
     return action(async () => {
       setConsent(false)
       await window.api.runAiReports({
@@ -143,17 +126,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
     return action(async () => {
       setReports(await window.api.deleteAiReport(id))
       setNotice(t('ai.status.deleted'))
-    })
-  }
-  function applyRevision(id) {
-    if (!window.confirm(t('trial.applyConfirm'))) return
-    return action(async () => {
-      const result = await window.api.applyAiRevision(id)
-      await reload(true)
-      setConsent(false)
-      setNotice(
-        t(result.status === 'unchanged' ? 'trial.revisionUnchanged' : 'trial.revisionSaved')
-      )
     })
   }
   function abandon(key) {
@@ -211,16 +183,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
           </button>
         </header>
         <p className="ai-hint">{t('trial.description')}</p>
-        <div className="modal-actions ai-sample-actions">
-          <button
-            type="button"
-            className="ai-secondary"
-            disabled={busy}
-            onClick={() => action(() => window.api.openAiSample())}
-          >
-            {t('trial.sample')}
-          </button>
-        </div>
         {context?.pro &&
           (context.pro.offline ? (
             <p role="alert">{t('error.ERR_PRO_NETWORK')}</p>
@@ -292,7 +254,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
               {context.stocks.map((stock) => {
                 const key = keyOf(stock)
                 const chosen = selected.includes(key)
-                const version = stock.versions.find((v) => v.id === versions[key])
                 const pending = context.pendingKeys.includes(key)
                 return (
                   <div className="ai-stock-block" key={key}>
@@ -316,34 +277,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
                     )}
                     {chosen && (
                       <div className="ai-indent">
-                        {stock.versions.length > 1 && (
-                          <div className="view-tabs" role="group" aria-label={t('view.versions')}>
-                            {stock.versions.map((v, i) => (
-                              <button
-                                key={v.id}
-                                type="button"
-                                className="view-tab"
-                                aria-pressed={versions[key] === v.id}
-                                disabled={locked}
-                                onClick={() => chooseVersion(key, v.id)}
-                              >
-                                v{i + 1}
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                        {version ? (
-                          <p className="ai-memo">
-                            <small>
-                              v{stock.versions.findIndex((v) => v.id === version.id) + 1} ·{' '}
-                              {version.date}
-                            </small>
-                            <br />
-                            <bdi>{version.text}</bdi>
-                          </p>
-                        ) : (
-                          <p className="ai-hint">{t('trial.noMemo')}</p>
-                        )}
                         {pending && !locked && (
                           <button
                             className="ai-secondary"
@@ -443,16 +376,6 @@ export default function AiAnalysisModal({ quotes, onClose }) {
                     >
                       {t('ai.savePdf')}
                     </button>
-                    {item.canApplyRevision && (
-                      <button
-                        className="ai-secondary"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => applyRevision(item.id)}
-                      >
-                        {t('trial.applyRevision')}
-                      </button>
-                    )}
                     <button
                       className="ai-secondary"
                       type="button"

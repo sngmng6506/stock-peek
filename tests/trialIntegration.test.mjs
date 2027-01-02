@@ -112,7 +112,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
     model: 'test/model',
     fetchImpl: async (url, opts) => {
       assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
-      assert.doesNotMatch(opts.body, /quantity|avgPrice/)
+      assert.doesNotMatch(opts.body, /quantity|avgPrice|memoMarks|verdict|revision|"memo"|"stance"/)
       const request = JSON.parse(opts.body)
       const { sources } = JSON.parse(request.messages[1].content)
       assert.ok(!Object.hasOwn(sources[0], 'id'))
@@ -134,7 +134,6 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
   const out = await runTrialReport({
     company: 'Test',
     locale: 'en',
-    memo: 'Revenue was 120.',
     sources: [source],
     facts,
     asOf: '2026-12-31',
@@ -148,7 +147,7 @@ test('offline SEC metadata → text → financial facts → model → HTML', asy
   assert.equal(out.narrative.citations.title.quote, source.text.replace(/\s+/gu, ' ').trim())
   assert.equal(out.attempts[0].usage.costUsd, 0.001)
   assert.match(out.html, /Revenue was 120/)
-  assert.match(out.html, /Fits my view/)
-  assert.match(out.html, /class="mark-supported">Revenue was 120\./)
+  assert.doesNotMatch(out.html, /Fits my view|class="mark-supported"|My perspective/)
+  assert.equal(out.narrative.view.verdict, 'defer')
   assert.match(out.html, /www.sec.gov/)
 })

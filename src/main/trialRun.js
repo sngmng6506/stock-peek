@@ -1,5 +1,4 @@
-// Main-process orchestration. The renderer provides a selection and an exact
-// preview of the memo the user consented to send, never the report payload.
+// Only stock keys are selected. Personal notes are never read or locked.
 import { createHash } from 'node:crypto'
 import { errorCodeOf } from '../shared/errors.js'
 import { buildTrialJobs, renderLevels, trialReportHtml } from '../shared/trialLocal.js'
@@ -8,7 +7,6 @@ import { requestTrial } from '../shared/trialClient.js'
 
 export function createTrialRunner({
   getItems,
-  views,
   getHistory,
   reports,
   state: defaultState,
@@ -63,27 +61,13 @@ export function createTrialRunner({
       throw new Error('ERR_TRIAL_CONSENT')
     const selections = input.selections
     const items = getItems()
-    const selectedKeys = new Set(selections.map((s) => s?.key))
-    const notes = {}
-    for (const item of items) {
-      const key = item.market + ':' + item.symbol
-      if (selectedKeys.has(key)) notes[key] = views.get(item.market, item.symbol)
-    }
     const jobs = buildTrialJobs({
       items,
-      notes,
       history: getHistory(),
       selections,
       locale,
       now: now()
     })
-    if (jobs.some((job, i) => selections[i].expectedText !== job.memo.text))
-      throw new Error('ERR_TRIAL_MEMO_CHANGED')
-    // Lock the exact version that was used for this request before the first
-    // await, so editing the memo while it runs cannot rewrite its history.
-    jobs.forEach((job, i) =>
-      views.markUsed(job.stock.market, job.stock.symbol, selections[i].versionId)
-    )
     progress = {
       running: true,
       unread: false,
@@ -108,7 +92,6 @@ export function createTrialRunner({
           throw new Error('ERR_TRIAL_PERIOD')
         const wire = {
           stock: job.stock,
-          memo: job.memo,
           locale: job.locale,
           ...(checked ? { periodStart: checked } : {})
         }

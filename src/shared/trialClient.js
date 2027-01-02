@@ -85,7 +85,7 @@ export function trialConfigFromEnv(env = {}) {
   }
 }
 
-export function buildTrialBody({ stock, memo, locale, periodStart, requestId } = {}) {
+export function buildTrialBody({ stock, locale, periodStart, requestId } = {}) {
   const market = getMarket(stock?.market)
   if (
     !market ||
@@ -93,8 +93,6 @@ export function buildTrialBody({ stock, memo, locale, periodStart, requestId } =
     typeof stock?.symbol !== 'string' ||
     !market.symbolPattern.test(stock.symbol) ||
     stock.key !== market.id + ':' + stock.symbol ||
-    typeof memo?.text !== 'string' ||
-    Array.from(memo.text).length > 150 ||
     !isSupportedLanguage(locale) ||
     !UUID.test(requestId) ||
     (periodStart != null && !validDate(periodStart))
@@ -103,7 +101,6 @@ export function buildTrialBody({ stock, memo, locale, periodStart, requestId } =
   return {
     schemaVersion: 3,
     stock: { market: market.id, symbol: stock.symbol, key: stock.key },
-    memo: { text: memo.text },
     locale,
     ...(periodStart ? { periodStart: iso(periodStart) } : {}),
     requestId
@@ -305,7 +302,6 @@ export function normalizeTrialResult(result, request) {
     }
     webContext = normalizeWebContext(result.webContext)
     narrative = validateTrialNarrative(result.narrative, {
-      memo: request.memo.text,
       facts,
       sources,
       financialSources: checkedFinancialSources,
@@ -316,7 +312,6 @@ export function normalizeTrialResult(result, request) {
       company: result.company,
       asOf,
       locale: request.locale,
-      memo: request.memo.text,
       facts,
       sources,
       financialSources: checkedFinancialSources,
@@ -335,7 +330,6 @@ export function normalizeTrialResult(result, request) {
     periodStart,
     company: result.company.trim(),
     stock: { ...request.stock },
-    memo: { ...request.memo },
     locale: request.locale,
     narrative,
     facts,

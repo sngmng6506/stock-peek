@@ -1,6 +1,5 @@
 // One-stock, consented report service. The caller authenticates and reserves
-// quota/cost first. Only validated public evidence and the selected memo reach
-// the narrator; holdings, previous memos and activity are never accepted.
+// quota/cost first. Only public evidence reaches the narrator.
 import {
   bridgeStatement,
   normalizeComparison,
@@ -24,28 +23,20 @@ const iso = (s) =>
   /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(s) &&
   Number.isFinite(Date.parse(s)) &&
   new Date(s).toISOString() === s
-// This is not a general investment-text classifier. Reject explicit requests
-// for advice, without claiming that arbitrary advice is detected.
-const adviceRequest =
-  /(?:매수\s*(?:해|추천|할까)|매도\s*(?:해|추천|할까)|(?:사야|팔아야)\s*(?:할|하나)|(?:종목|주식)\s*추천|목표\s*주가\s*(?:제시|알려)|(?:buy|sell)\s+(?:this|the)\s+(?:stock|shares)|recommend\s+(?:a\s+)?(?:stock|trade)|買い推奨|売り推奨)/iu
-
 export function validateReportRequest(raw, now = new Date()) {
   if (
-    !only(raw, ['schemaVersion', 'stock', 'memo', 'locale', 'periodStart', 'requestId']) ||
+    !only(raw, ['schemaVersion', 'stock', 'locale', 'periodStart', 'requestId']) ||
     raw.schemaVersion !== 3 ||
     !only(raw.stock, ['market', 'symbol', 'key']) ||
     !['KR', 'US'].includes(raw.stock.market) ||
     typeof raw.stock.symbol !== 'string' ||
     !(raw.stock.market === 'KR' ? /^[0-9A-Z]{6}$/ : /^[A-Z0-9.&-]{1,20}$/).test(raw.stock.symbol) ||
     raw.stock.key !== raw.stock.market + ':' + raw.stock.symbol ||
-    !only(raw.memo, ['text']) ||
-    !safeText(raw.memo.text, 150, true) ||
     !['ko', 'en', 'ja', 'ar'].includes(raw.locale) ||
     typeof raw.requestId !== 'string' ||
     !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(raw.requestId)
   )
     fail('ERR_REPORT_REQUEST')
-  if (adviceRequest.test(raw.memo.text)) fail('ERR_REPORT_ADVICE')
   const periodStart =
     raw.periodStart == null ? new Date(now.getTime() - 90 * DAY).toISOString() : raw.periodStart
   // Bound provider queries; do not silently truncate an older last report.
@@ -54,7 +45,6 @@ export function validateReportRequest(raw, now = new Date()) {
   return {
     schemaVersion: 3,
     stock: { market: raw.stock.market, symbol: raw.stock.symbol, key: raw.stock.key },
-    memo: { text: raw.memo.text.normalize('NFKC').replace(/\s+/gu, ' ').trim() },
     locale: raw.locale,
     ...(raw.periodStart != null ? { periodStart } : {}),
     requestId: raw.requestId.toLowerCase()
@@ -367,7 +357,6 @@ export function createReportService({
             response = await narrate({
               company,
               locale: request.locale,
-              memo: request.memo.text,
               sources: evidence.sources,
               financialSources: evidence.financialSources,
               facts: evidence.facts,
@@ -411,7 +400,6 @@ export function createReportService({
           }
           try {
             narrative = validateTrialNarrative(response.draft, {
-              memo: request.memo.text,
               sources: evidence.sources,
               financialSources: evidence.financialSources,
               facts: evidence.facts,

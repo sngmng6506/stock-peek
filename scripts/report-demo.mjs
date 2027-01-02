@@ -129,36 +129,27 @@ function modelAnswer(body) {
   return {
     title: 'HBM은 잘 팔렸지만, 새 공장이 이익을 가져갔다',
     summary:
-      '수요에 대한 판단은 맞았습니다. 그러나 새 라인의 비용이 늘어난 매출보다 커서 이익으로 이어지지 않았습니다. 이제 볼 것은 수요가 아니라 수율과 가격 조건입니다.',
+      '회사 측은 HBM 매출이 늘었지만 새 라인의 초기 비용이 영업이익에 영향을 미쳤다고 설명했습니다.',
     view: {
-      verdict: 'revise',
-      comment: '수요 부분은 공시로 확인되지만, 매출이 늘면 이익도 는다는 가정이 깨졌습니다.',
+      comment: '새 라인 가동에 따른 비용이 증가했습니다.',
       unverified:
-        '수율이 언제 목표에 도달하는지, 재협상한 가격이 오르는지 내리는지는 나와 있지 않습니다.',
-      revision: 'HBM 수요는 늘고, 새 라인 수율이 올라야 이익도 는다',
-      memoMarks: [
-        { text: 'HBM 수요가 늘어', kind: 'supported', evidence: demand },
-        { text: '이익도 함께 늘 것이다', kind: 'uncertain', evidence: cost }
-      ]
+        '수율이 언제 목표에 도달하는지, 재협상한 가격이 오르는지 내리는지는 나와 있지 않습니다.'
     },
     insight: {
       drivers: [
         {
           headline: '새 라인 비용이 매출 증가분을 넘었다',
           body: '회사는 이익 감소의 주된 이유로 새 라인의 감가상각비와 낮은 수율을 들었습니다. 덜 팔려서 생긴 문제가 아닙니다.',
-          stance: 'challenges',
           evidence: cost
         },
         {
           headline: 'HBM 매출은 58% 늘었다',
-          body: '서버 고객의 주문이 늘었다고 설명합니다. 관점에서 수요에 해당하는 부분은 확인됩니다.',
-          stance: 'supports',
+          body: '서버 고객의 주문이 늘었다고 설명합니다.',
           evidence: demand
         },
         {
           headline: '모바일은 고객 재고가 발목을 잡았다',
-          body: '범용 메모리 출하가 줄어 HBM의 성장을 일부 상쇄했습니다. 관점에 없던 변수입니다.',
-          stance: 'neutral',
+          body: '범용 메모리 출하가 줄어 HBM의 성장을 일부 상쇄했습니다.',
           evidence: mobile
         }
       ],
@@ -191,7 +182,6 @@ function modelAnswer(body) {
       title: cost,
       summary: cost,
       comment: cost,
-      revision: cost,
       unverified: pricing
     }
   }

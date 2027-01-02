@@ -294,7 +294,7 @@ export default {
   'pro.charge':
     'サーバーで生成したレポート1件につき1回、最大{n}回の消費に同意します。新しい開示なし、生成失敗時は消費しません。',
   'trial.description':
-    '選択した見方をDART・SECの開示資料と照らし合わせ、関連ニュースと似た会社をウェブで調べて、銘柄ごとにPDFにまとめます。AIによる参考情報であり、投資の推奨ではありません。',
+    'DART・SECの開示資料から業績の変動要因や前回からの変更点を出典付きでまとめます。AIによる要約は投資の勧誘ではありません。',
   'trial.sample': '見本レポートを見る',
   'trial.activation': 'ベータ版の利用を有効化',
   'trial.activationHint':
@@ -305,12 +305,12 @@ export default {
   'trial.activated': 'この端末を有効化しました。',
   'trial.noMemo': '保存済みの見方メモはありません',
   'trial.privacy':
-    '選択した銘柄、メモ1版、言語、前回の点検時刻を分析サーバーに送信します。AI提供元がメモと公開資料を処理します。保有数、平均取得価格、過去のメモ、活動履歴は端末内に残ります。',
+    '銘柄、言語、前回の確認時刻とリクエストIDをサーバーに送ります。AIは公開資料を分析します。メモ、保有数量、平均取得単価、履歴はこのPCにのみ残ります。',
   'trial.consent': '上記の情報を外部分析とAI処理に送ることに同意します。',
   'trial.generate': '{n}銘柄を点検',
   'trial.progress': '点検状況と結果',
   'trial.state.waiting': '待機中',
-  'trial.state.checking': '開示と見方を確認中',
+  'trial.state.checking': '開示資料を確認中',
   'trial.state.rendering': '1ページのPDF構成を確認中',
   'trial.state.generated': 'レポートを保存しました',
   'trial.state.partial': '一部未反映のレポートを保存しました',

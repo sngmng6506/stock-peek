@@ -293,7 +293,7 @@ export default {
   'pro.charge':
     'I agree to spend one credit per server-generated report, up to {n}. No charge for no new filings or failed generation.',
   'trial.description':
-    'Compare your selected perspective with DART and SEC filings, find related news and similar companies on the web, and create a PDF per stock. AI-generated information is not investment advice.',
+    'Review changes in DART and SEC filings and reported earnings drivers with sources. AI summaries are for information only.',
   'trial.sample': 'View sample report',
   'trial.activation': 'Activate beta access',
   'trial.activationHint':
@@ -305,12 +305,12 @@ export default {
   'trial.activated': 'This device is activated.',
   'trial.noMemo': 'No saved perspective memo',
   'trial.privacy':
-    'The selected stock, one memo version, language, and previous check time are sent to the analysis server. The AI provider processes the memo and public filings. Quantity, average cost, older memos, and activity stay on this device.',
+    'We send the stock, language, last check time and request ID to the server. AI analyzes public sources. Notes, holdings, average cost and activity stay on this PC.',
   'trial.consent': 'I agree to send the information above for external analysis and AI processing.',
   'trial.generate': 'Check {n} stocks',
   'trial.progress': 'Check progress and results',
   'trial.state.waiting': 'Waiting',
-  'trial.state.checking': 'Checking filings and perspective',
+  'trial.state.checking': 'Checking filings',
   'trial.state.rendering': 'Checking the one-page PDF layout',
   'trial.state.generated': 'Report saved',
   'trial.state.partial': 'Report saved with incomplete coverage',

@@ -34,9 +34,9 @@ const HELP = `사용법:
   npm run report -- --demo                  키 없이 가상 데이터로 견본 생성
   npm run report -- --check                 키와 연결만 확인 (AI 호출 없음)
   npm run report -- --check-ai              AI 호출이 어디서 막히는지 점검 (몇십 원)
-  npm run report -- 005930 "투자 관점"       한국 종목
-  npm run report -- --fast 005930 "투자 관점"   본문·검색 모두 Gemini Flash-Lite
-  npm run report -- NVDA "투자 관점"         미국 종목
+  npm run report -- 005930       한국 종목
+  npm run report -- --fast 005930   본문·검색 모두 Gemini Flash-Lite
+  npm run report -- NVDA         미국 종목
 옵션: --lang ko|en|ja|ar   --no-web (뉴스·비슷한 회사 제외)`
 const LANGS = ['ko', 'en', 'ja', 'ar']
 const run = promisify(execFile)
@@ -56,7 +56,7 @@ export function parseArgs(argv) {
     else if (a.startsWith('--')) throw new Error('ERR_USAGE')
     else rest.push(a)
   }
-  if (!LANGS.includes(opts.locale) || rest.length > 2 || (!opts.check && !rest.length))
+  if (!LANGS.includes(opts.locale) || rest.length > 1 || (!opts.check && !rest.length))
     throw new Error('ERR_USAGE')
   if (opts.check) return opts
   const symbol = rest[0].toUpperCase().replace(/^(?:KR|US):/, '')
@@ -67,9 +67,7 @@ export function parseArgs(argv) {
       : /^\d[0-9A-Z]{5}$/.test(symbol)
         ? 'KR'
         : 'US'
-  const memo = rest[1] || ''
-  if (Array.from(memo).length > 150) throw new Error('ERR_MEMO_LENGTH')
-  return { ...opts, stock: { market, symbol, key: market + ':' + symbol }, memo }
+  return { ...opts, stock: { market, symbol, key: market + ':' + symbol } }
 }
 
 // Only these official hosts and OpenRouter can be reached. Redirects are refused.
@@ -417,7 +415,6 @@ export async function generateReport({
   })
   const body = buildTrialBody({
     stock: options.stock,
-    memo: { text: options.memo },
     locale: options.locale,
     requestId: randomUUID()
   })
@@ -480,7 +477,6 @@ async function printOnePage(report, browser) {
 
 const MESSAGES = {
   ERR_USAGE: HELP,
-  ERR_MEMO_LENGTH: '투자 관점은 150자까지 쓸 수 있습니다.',
   ERR_CONFIG: 'REPORT_LOCAL_MAX_CALL_USD는 0보다 크고 10 이하인 숫자여야 합니다.',
   ERR_REPORT_SOURCE_UNAVAILABLE:
     '공시를 불러오지 못했습니다. 종목 코드를 확인하고 --check로 연결을 확인하세요.',

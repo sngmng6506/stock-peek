@@ -59,7 +59,7 @@ async function setup(t, credit = 1) {
     memo: { text: demoOptions.memo },
     requestId: crypto.randomUUID()
   }
-  const post = (input = request, key = input.requestId) =>
+  const post = (input = request, key = input.requestId, body = buildTrialBody(input)) =>
     fetchImpl(endpoint, {
       method: 'POST',
       headers: {
@@ -67,7 +67,7 @@ async function setup(t, credit = 1) {
         'content-type': 'application/json',
         'idempotency-key': key
       },
-      body: JSON.stringify(buildTrialBody(input))
+      body: JSON.stringify(body)
     })
   const run = () => requestTrial({ fetchImpl, config: { endpoint, token, pro: true }, request })
   const credits = async () => (await client.me()).credits
@@ -86,6 +86,21 @@ async function setup(t, credit = 1) {
     calls: () => calls
   }
 }
+test('Pro rejects legacy memo payloads before reserving credit or invoking a provider', async (t) => {
+  const x = await setup(t)
+  const original = await x.credits()
+  const calls = x.calls()
+  for (const text of ['', 'private note']) {
+    const body = { ...buildTrialBody(x.request), memo: { text } }
+    const response = await x.post(x.request, x.request.requestId, body)
+    assert.equal(response.status, 400)
+    assert.doesNotMatch(await response.text(), /private note/)
+  }
+  assert.deepEqual(await x.credits(), original)
+  assert.equal(x.calls(), calls)
+  assert.equal(x.database.raw.prepare('select count(*) n from report_requests').get().n, 0)
+})
+
 test('Pro device → grant → v3 report → encrypted replay without another debit or upstream call', async (t) => {
   const x = await setup(t)
   assert.equal((await x.client.config()).payments, false)
@@ -96,7 +111,8 @@ test('Pro device → grant → v3 report → encrypted replay without another de
   assert.ok(n > 0)
   assert.deepEqual(await x.credits(), { available: 0, pending: 0 })
   assert.deepEqual(await x.run(), first)
-  assert.equal((await x.post({ ...x.request, memo: { text: 'changed' } })).status, 409)
+  assert.equal((await x.post({ ...x.request, memo: { text: 'changed' } })).status, 200)
+  assert.equal((await x.post({ ...x.request, locale: 'en' })).status, 409)
   assert.equal(x.calls(), n)
   assert.equal(
     x.database.raw.prepare("select count(*) n from credit_ledger where kind='use'").get().n,
@@ -214,7 +230,7 @@ test('Desktop requires account-specific credit consent and retries a lost respon
     printPdf: async () => Buffer.from('%PDF-1.7\n/Type /Pages /Count 1\n/Type /Page\n%%EOF'),
     fetchImpl: async (url, init) => {
       assert.equal(url, endpoint)
-      assert.doesNotMatch(init.body, /7654321|creditConsent|accountId/)
+      assert.doesNotMatch(init.body, /7654321|creditConsent|accountId|memo|versionId|expectedText/)
       const res = await x.fetchImpl(url, init)
       if (++attempts === 1) throw Error('lost response')
       return res

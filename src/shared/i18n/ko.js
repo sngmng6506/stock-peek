@@ -292,7 +292,7 @@ export default {
   'pro.charge':
     '서버에서 생성된 리포트당 1회, 최대 {n}회 차감에 동의합니다. 새 공시가 없거나 서버 생성 실패 시 차감되지 않습니다.',
   'trial.description':
-    'DART·SEC 공시를 선택한 관점과 비교하고 관련 뉴스와 비슷한 회사를 웹에서 찾아 종목별 PDF로 정리합니다. AI가 만든 참고용이며 투자 권유가 아닙니다.',
+    'DART·SEC 공시에서 실적 변동 요인과 이전 공시 대비 달라진 내용을 출처와 함께 정리합니다. AI 요약은 투자 권유가 아닙니다.',
   'trial.sample': '견본 리포트 보기',
   'trial.activation': '베타 이용 활성화',
   'trial.activationHint':
@@ -303,12 +303,12 @@ export default {
   'trial.activated': '이 기기를 활성화했습니다.',
   'trial.noMemo': '저장된 관점 메모 없음',
   'trial.privacy':
-    '선택한 종목, 선택한 메모 한 버전, 언어와 직전 점검 시각을 분석 서버에 보냅니다. 메모와 공개 공시는 AI 제공업체가 처리합니다. 수량·평단가·이전 메모·활동 이력은 이 PC에만 남습니다.',
+    '종목, 언어, 직전 점검 시각과 요청 번호를 서버에 보냅니다. AI는 공개 자료를 분석합니다. 메모·보유 수량·평단가·활동 이력은 이 PC에만 남습니다.',
   'trial.consent': '위 정보를 외부 분석과 AI 처리에 보내는 데 동의합니다.',
   'trial.generate': '{n}개 종목 점검',
   'trial.progress': '점검 진행 및 결과',
   'trial.state.waiting': '대기 중',
-  'trial.state.checking': '공시 확인 및 관점 점검 중',
+  'trial.state.checking': '공시 확인 중',
   'trial.state.rendering': '한 페이지 PDF 구성 확인 중',
   'trial.state.generated': '리포트 저장 완료',
   'trial.state.partial': '일부 자료 미반영 · 리포트 저장 완료',

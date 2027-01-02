@@ -55,8 +55,6 @@ const api = {
   acknowledgeAiReports: () => ipcRenderer.invoke('ai:ack-results'),
   abandonAiPending: (key) => ipcRenderer.invoke('ai:abandon-pending', key),
   resetAiCheckpoint: (key) => ipcRenderer.invoke('ai:reset-checkpoint', key),
-  openAiSample: () => ipcRenderer.invoke('ai:open-sample'),
-  applyAiRevision: (id) => ipcRenderer.invoke('ai:apply-revision', id),
   onAiProgress: (cb) => {
     const handler = (_e, data) => cb(data)
     ipcRenderer.on('ai:trial-progress', handler)

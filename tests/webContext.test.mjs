@@ -301,11 +301,11 @@ test('a failed search keeps the filing report, visible notice and full reservati
 })
 
 test('local command parses tickers and blocks unexpected hosts', async () => {
-  assert.equal(parseArgs(['005930', '관점']).stock.key, 'KR:005930')
+  assert.equal(parseArgs(['005930']).stock.key, 'KR:005930')
   assert.equal(parseArgs(['nvda']).stock.key, 'US:NVDA')
   assert.equal(parseArgs(['--check']).check, true)
   assert.throws(() => parseArgs([]), /ERR_USAGE/)
-  assert.throws(() => parseArgs(['NVDA', 'x'.repeat(151)]), /ERR_MEMO_LENGTH/)
+  assert.throws(() => parseArgs(['NVDA', 'x'.repeat(151)]), /ERR_USAGE/)
   const { official, model } = createFetchers(async () => Response.json({}))
   await assert.rejects(official('https://example.com/'), /ERR_FETCH_HOST/)
   await assert.rejects(model('https://example.com/'), /ERR_FETCH_HOST/)
@@ -326,16 +326,18 @@ test('keyless demo runs the whole local pipeline on fictional responses', async 
   for (const s of [
     '함께 볼 회사',
     '지난 공시와 달라진 말',
-    '이 관점이 틀렸다고 볼 조건',
+    '다음 공시에서 확인할 조건',
     '감가상각비'
   ])
     assert.ok(html.includes(s), s)
   const { result: plain } = await generateReport({
-    options: { ...demoOptions, memo: '' },
+    options: { ...demoOptions, memo: 'PRIVATE TEST' },
     config: demoConfig,
     fetchImpl: demoFetch,
     now: demoNow
   })
+  assert.deepEqual(plain.narrative, result.narrative)
+  assert.doesNotMatch(html, /나의 투자 관점|이 관점이 틀렸다고 볼 조건|PRIVATE TEST/)
   assert.equal(plain.narrative.view.verdict, 'defer')
   assert.match(trialReportHtml(plain), /다음 공시에서 확인할 조건/)
 })
