@@ -993,7 +993,7 @@ test(
   }
 )
 
-test('one targeted repair keeps evidence and a neutral result, settles both calls and rejects a second bad number', async () => {
+test('one targeted repair keeps evidence and a neutral result, settles both calls and rejects repeated advice', async () => {
   const { collector } = secFixture()
   for (const invalid of [false, true]) {
     const calls = []
@@ -1011,7 +1011,8 @@ test('one targeted repair keeps evidence and a neutral result, settles both call
           })
         if (calls.length > 1)
           return send({
-            r0: invalid ? 'Costs were 9999.' : 'Revenue was reported.',
+            r1: 'Revenue was reported.',
+            r0: invalid ? '매수' : 'Revenue was reported.',
             verdict: 'reset',
             title: 'Different title'
           })
@@ -1019,7 +1020,7 @@ test('one targeted repair keeps evidence and a neutral result, settles both call
         const q = s.excerpts[0].id
         return send({
           title: 'Revenue',
-          summary: 'Revenue was reported.',
+          summary: 'HBM 판매 비중 확대',
           view: {
             verdict: 'maintain',
             memoMarks: [],
@@ -1063,9 +1064,52 @@ test('one targeted repair keeps evidence and a neutral result, settles both call
     assert.equal(calls[1].response_format.json_schema.name, 'stock_peek_repair')
     const repair = JSON.parse(calls[1].messages.at(-1).content)
     assert.deepEqual(Object.keys(repair).sort(), ['fields', 'locale'])
-    assert.equal(repair.fields.length, 1)
-    assert.equal(repair.fields[0].field, 'body')
+    assert.deepEqual(
+      repair.fields.map((f) => f.field),
+      ['summary', 'body']
+    )
     assert.equal(finished.costMicroUsd, 50)
     assert.equal(finished.state, invalid ? 'failed' : 'done')
   }
+})
+
+test('shared public prose refreshes filings, validates cached quotes and keeps separate charges', async () => {
+  const fixture = secFixture()
+  const rows = [],
+    entries = new Map()
+  const service = (model) =>
+    createReportService({
+      ...fixture,
+      now: () => new Date(at),
+      narrativeModel: model,
+      narrativeCache: {
+        match: async (k) => entries.get(k)?.clone(),
+        put: async (k, v) => entries.set(k, v)
+      },
+      ledger: {
+        maxCallMicroUsd: 100,
+        claim: async () => ({ kind: 'new', payloadHash: 'x' }),
+        finish: async (subject, _id, _hash, row) =>
+          rows.push([subject, row.costMicroUsd, row.generated])
+      }
+    })
+  const run = service('offline/test')
+  const first = await run('alice', buildTrialBody(wire()))
+  const count = fixture.calls.text.length
+  const second = await run('bob', buildTrialBody({ ...wire(), requestId: otherId }))
+  assert.deepEqual(first, second)
+  assert.ok(fixture.calls.text.length > count)
+  assert.deepEqual(rows, [
+    ['alice', 25, true],
+    ['bob', 0, true]
+  ])
+  const [[key, entry]] = entries
+  const data = await entry.json()
+  assert.doesNotMatch(key + JSON.stringify(data), /alice|bob|offline-test-key|not in the memo/)
+  data.value.citations.summary.quote = 'forged'
+  entries.set(key, Response.json(data))
+  await run('third', buildTrialBody(wire()))
+  await service('offline/other')('fourth', buildTrialBody(wire()))
+  assert.equal(fixture.calls.model.length, 3)
+  assert.equal(entries.size, 2)
 })

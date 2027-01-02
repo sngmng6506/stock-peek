@@ -353,7 +353,15 @@ export function createReportApi({
             })
           })
         : null
-      const generate = createReportService({ collector, narrate, ledger, webContext, now })
+      const generate = createReportService({
+        collector,
+        narrate,
+        ledger,
+        webContext,
+        now,
+        narrativeCache: cache,
+        narrativeModel: env.REPORT_MODEL
+      })
       const result = await generate(subject, body)
       return reply(200, {
         ok: true,

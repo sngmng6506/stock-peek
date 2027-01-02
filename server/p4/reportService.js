@@ -1,5 +1,6 @@
 // One-stock, consented report service. The caller authenticates and reserves
 // quota/cost first. Only public evidence reaches the narrator.
+import { reuseOfficial } from './publicCache.js'
 import {
   bridgeStatement,
   normalizeComparison,
@@ -237,6 +238,8 @@ export function createReportService({
   narrate,
   ledger,
   webContext = null,
+  narrativeCache = null,
+  narrativeModel = null,
   now = () => new Date()
 }) {
   if (
@@ -346,7 +349,7 @@ export function createReportService({
           if (exceeded) fail('ERR_REPORT_COST_EXCEEDED')
         }
       }
-      try {
+      const generateNarrative = async () => {
         let feedback = null,
           previousDraft = null
 
@@ -399,13 +402,7 @@ export function createReportService({
             fail('ERR_REPORT_COST_EXCEEDED')
           }
           try {
-            narrative = validateTrialNarrative(response.draft, {
-              sources: evidence.sources,
-              financialSources: evidence.financialSources,
-              facts: evidence.facts,
-              comparison: evidence.comparison
-            })
-            break
+            return validateTrialNarrative(response.draft, evidence)
           } catch (error) {
             if (i === 1 || !/^ERR_REPORT_[A-Z_]+$/.test(error?.message || '')) throw error
             feedback = error.message
@@ -413,7 +410,33 @@ export function createReportService({
               previousDraft = response.draft
           }
         }
-        if (!narrative) fail('ERR_REPORT_OUTPUT')
+        fail('ERR_REPORT_OUTPUT')
+      }
+      try {
+        // Share only validated public prose. Rebuild dates, web context and ledger per request.
+        if (narrativeCache && narrativeModel) {
+          const value = await reuseOfficial(
+            narrativeCache,
+            [
+              'filing-prose-v1',
+              narrativeModel,
+              request.stock.key,
+              request.locale,
+              company,
+              evidence
+            ],
+            900,
+            generateNarrative,
+            (candidate) => {
+              try {
+                return !!validateTrialNarrative(candidate, evidence).insight
+              } catch {
+                return false
+              }
+            }
+          )
+          narrative = validateTrialNarrative(value, evidence)
+        } else narrative = await generateNarrative()
       } finally {
         await settle()
       }

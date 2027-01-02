@@ -12,7 +12,10 @@ const fail = () => {
 const safeDecode = (bytes) => {
   const declaration = new TextDecoder('windows-1252').decode(bytes.subarray(0, 1024))
   const enc = declaration.match(/(?:encoding|charset)\s*=\s*["']?([a-zA-Z0-9_-]+)/i)?.[1]
-  if (enc && !/^(utf-?8|euc-?kr|ks_c_5601-1987|cp949|windows-949|us-ascii|iso-8859-1)$/i.test(enc))
+  if (
+    enc &&
+    !/^(utf-?8|euc-?kr|ks_c_5601-1987|cp949|windows-949|(?:us-)?ascii|iso-8859-1)$/i.test(enc)
+  )
     fail()
   const label =
     enc && /^(euc-?kr|ks_c_5601-1987|cp949|windows-949)$/i.test(enc)

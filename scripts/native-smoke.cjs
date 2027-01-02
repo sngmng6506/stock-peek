@@ -92,6 +92,44 @@ function evaluate(url, expression, command) {
   })
 }
 
+// Offline fixture. Print in the running Electron process, then validate the
+// actual bytes with the same pagination retries used by the desktop app.
+async function smokeReportPdf(mainUrl) {
+  const { generateReport } = await import('./report-run.mjs')
+  const { demoOptions, demoConfig, demoFetch, demoNow } = await import('./report-demo.mjs')
+  const { renderTrialPdf } = await import('../src/shared/trialPdf.js')
+  const { result } = await generateReport({
+    options: demoOptions,
+    config: demoConfig,
+    fetchImpl: demoFetch,
+    now: demoNow
+  })
+  result.localContext = { note: { text: demoOptions.memo, date: '2026-09-15' } }
+  const pdf = await renderTrialPdf(result, async (html) => {
+    const encoded = await evaluate(
+      mainUrl,
+      `(async () => {
+      const {BrowserWindow} = globalThis.__smokeElectron
+      const win = new BrowserWindow({show:false,webPreferences:{
+        sandbox:true,contextIsolation:true,nodeIntegration:false,javascript:false
+      }})
+      try {
+        await win.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(${JSON.stringify(html)}))
+        const bytes = await win.webContents.printToPDF({
+          pageSize:'A4',printBackground:true,preferCSSPageSize:true,generateDocumentOutline:false
+        })
+        return bytes.toString('base64')
+      } finally {
+        await new Promise(resolve => {win.once('closed',resolve);win.close()})
+      }
+    })()`
+    )
+    return Buffer.from(encoded, 'base64')
+  })
+  if (!pdf.content.includes(demoOptions.memo)) throw new Error('Missing local report note')
+  console.log('Native report PDF', pdf.pages, pdf.bytes.length)
+}
+
 const probe = `(async () => {
   const until = Date.now() + 20000;
   while ((!window.api || !document.querySelector('.panel')) && Date.now() < until)
@@ -341,6 +379,7 @@ async function screenshots(mainUrl, dir) {
     })()`
     )
     console.error('[smoke] renderer probe')
+    if (!packagedApp) await smokeReportPdf(mainUrl)
     const result = await evaluate(rendererUrl, probe)
     console.error('[smoke] main: auto-hide')
     const native = await evaluate(

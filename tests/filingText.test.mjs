@@ -91,7 +91,9 @@ test('fetches only verified official endpoints; DART key stays out of result', a
   const fetchImpl = async (url, options) => {
     calls.push({ url, options })
     return new Response(
-      url.includes('opendart') ? zipFile('doc.xml', '<p>매출 123</p>') : '<p>Revenue 123</p>'
+      url.includes('opendart')
+        ? zipFile('doc.xml', '<p>매출 123</p>')
+        : "<?xml version='1.0' encoding='ASCII'?><p>Revenue 123</p>"
     )
   }
   const p = createFilingTextProvider({
