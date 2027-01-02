@@ -831,6 +831,8 @@ export function profitBridge(facts) {
     basis: yoy ? 'yoy' : 'qoq',
     unit: r.unit,
     before: base.o.value,
+    margin: (100 * o.value) / r.value,
+    baseMargin: (100 * base.o.value) / base.r.value,
     revenueChange: r.value - base.r.value,
     costChange: cost - baseCost,
     after: o.value,
@@ -857,16 +859,16 @@ const insightText = {
     new: '새로 나옴',
     removed: '사라짐',
     before: '이전',
-    after: '이번',
+    after: '최근',
     noChange: '의미 있는 문구 변화를 찾지 못했습니다.',
     unavailable: '지난 공시를 불러오지 못해 비교하지 못했습니다.',
     yoy: '1년 전',
     qoq: '전 분기',
-    versus: { yoy: '1년 전 같은 분기 대비', qoq: '전 분기 대비' },
+    versus: { yoy: '전년 동기 대비', qoq: '전 분기 대비' },
     revenue: '매출',
     cost: '비용',
     income: '영업이익',
-    now: '이번',
+    now: '이번 분기',
     costNote: '비용 = 매출 − 영업이익',
     company: '회사',
     growth: '매출 증가율',
@@ -1044,7 +1046,7 @@ function bridgeSvg(b, t, lang) {
   ]
   const W = 400,
     H = 86,
-    top = 13,
+    top = 17,
     bottom = 71
   const lo = Math.min(0, ...steps.flatMap((s) => [s.from, s.to])),
     hi = Math.max(0, ...steps.flatMap((s) => [s.from, s.to]))
@@ -1090,11 +1092,11 @@ function bridgeSvg(b, t, lang) {
           x +
           '" y="' +
           (a - 3).toFixed(1) +
-          '" text-anchor="middle" font-size="9.5" font-weight="700">' +
+          '" text-anchor="middle" font-size="12" font-weight="700">' +
           esc(mark(s)) +
           '</text><text x="' +
           x +
-          '" y="83" text-anchor="middle" font-size="9" fill="#5a606b">' +
+          '" y="83" text-anchor="middle" font-size="11" fill="#5a606b">' +
           esc(s.label) +
           '</text>'
         )
@@ -1254,6 +1256,33 @@ function noteComparison(note, n, comparison, b, lang, ids, cite) {
   )
 }
 
+// Derive all three figures from the same comparable quarters as the bridge.
+// Avoid percentage growth from a loss or a zero base.
+function highlights(b, t, lang) {
+  if (!b) return ''
+  const delta = b.margin - b.baseMargin
+  const scale = moneyScale([b.after], b.unit, lang)
+  const rate = b.before > 0 && b.after >= 0 ? (100 * (b.after - b.before)) / b.before : null
+  const metric = (title, value, foot) =>
+    '<div><span>' +
+    esc(title) +
+    '</span><strong><bdi>' +
+    esc(value) +
+    '</bdi></strong><small>' +
+    esc(foot) +
+    '</small></div>'
+  const period = t.versus[b.basis]
+  return (
+    '<div class="highlights">' +
+    metric(t.revenue, signed(b.revenueRate) + '%', period) +
+    (rate == null
+      ? metric(t.income, money(b.after, scale, moneyDigits([b.after], scale)), scale.label)
+      : metric(t.income, signed(rate) + '%', period)) +
+    metric(t.margin, b.margin.toFixed(1) + '%', period + ' ' + signed(delta) + '%p') +
+    '</div>'
+  )
+}
+
 function insightBody({
   note,
   n,
@@ -1331,7 +1360,7 @@ function insightBody({
     (value ? ' ' + esc(value) + sourceLinks(ids, [id]) : ' –') +
     '</div>'
   const said = comparison
-    ? '<section class="story"><h2>' +
+    ? '<section class="changes"><h2>' +
       esc(t.wording) +
       '</h2>' +
       (comparison.status === 'unavailable' || !wording.length
@@ -1376,13 +1405,16 @@ function insightBody({
     : ''
   const w = webLabels[lang]
   const peers = web
-    ? '<h2>' + esc(w.peers) + '</h2>' + peerBlock(web, financialSnapshot(ctx.facts), company, lang)
+    ? '<h2>' +
+      esc(w.peers) +
+      '</h2>' +
+      peerBlock(web, financialSnapshot(ctx.facts), company, lang, true)
     : ''
   const news = web
     ? '<h2>' +
       esc(w.news) +
       '</h2>' +
-      newsBlock(web, lang) +
+      newsBlock(web, lang, true) +
       '<p class="web-meta">' +
       esc(w.note) +
       '</p>'
@@ -1392,7 +1424,7 @@ function insightBody({
       esc(editorial[lang].terms) +
       '</b> ' +
       glossary
-        .slice(0, 5)
+        .slice(0, 2)
         .map(
           (g) =>
             '<span><b><bdi>' +
@@ -1429,23 +1461,23 @@ function insightBody({
     '</p>'
   const railBlock = (html, cls = '') =>
     html ? '<section class="rail-block' + cls + '">' + html + '</section>' : ''
-  // Newspaper proportions: a wide story column and a narrow rail, about 3 to 2,
-  // with reference material in an even strip below the fold line.
+  // Keep the comparison below both columns so it can use the full width.
   return (
     '<p class="deck">' +
     esc(n.summary) +
     cite(n.citations.summary) +
     '</p>' +
+    highlights(b, t, lang) +
     noteComparison(note, n, comparison, b, lang, ids, cite) +
     '<div class="paper"><main>' +
     causes +
-    said +
     '</main><aside>' +
     railBlock(view, ' boxed') +
     railBlock(details) +
-    railBlock(table) +
+    railBlock('<h2>' + esc(t.trend) + '</h2>' + table) +
     railBlock(wrong + open) +
     '</aside></div>' +
+    said +
     (web ? '<div class="strip"><div>' + news + '</div><div>' + peers + '</div></div>' : '') +
     terms +
     coverage +
@@ -1698,7 +1730,7 @@ const webLabels = {
   ko: {
     news: '관련 뉴스',
     peers: '동종 기업 비교',
-    note: '웹 검색 참고 자료 · 공시 판단에는 쓰지 않음 · 추천 아님',
+    note: '웹 검색 참고 자료 · 공시와 별도',
     undated: '날짜 미확인',
     none: '확인된 항목 없음',
     failed: '불러오지 못함'
@@ -1821,15 +1853,23 @@ const webEmpty = (web, key, lang) =>
   '<p class="web-meta">' +
   esc(web.issues.includes(key) ? webLabels[lang].failed : webLabels[lang].none) +
   '</p>'
-function newsBlock(web, lang) {
+function newsBlock(web, lang, compact = false) {
   if (!web.news.length) return webEmpty(web, 'news', lang)
   const items = web.news
     .map(
       (n) =>
         '<div><p class="news"><b>' +
-        esc(n.headline) +
+        (compact
+          ? '<a href="' +
+            esc(n.url) +
+            '" title="' +
+            esc(n.summary) +
+            '">' +
+            esc(n.headline) +
+            '</a>'
+          : esc(n.headline)) +
         '</b><br>' +
-        esc(n.summary) +
+        (compact ? '' : esc(n.summary)) +
         ' <span class="web-meta">' +
         webLink(n.url) +
         ' · ' +
@@ -1849,11 +1889,13 @@ function peerTable(web, own, company, lang) {
     )
   const t = insightText[lang]
   const pct = (v, unit = '%') => (v == null ? '–' : '<bdi>' + signed(v) + unit + '</bdi>')
-  const row = (name, m, self, symbol = '') =>
+  const row = (name, m, self, symbol = '', peer = null) =>
     '<tr' +
     (self ? ' class="self"' : '') +
     '><td><bdi>' +
-    esc(name) +
+    (peer
+      ? '<a href="' + esc(peer.url) + '" title="' + esc(peer.reason) + '">' + esc(name) + '</a>'
+      : esc(name)) +
     '</bdi>' +
     (symbol ? ' <small>' + esc(symbol) + '</small>' : '') +
     '</td><td>' +
@@ -1870,11 +1912,12 @@ function peerTable(web, own, company, lang) {
     [t.company, t.growth, t.margin, t.marginChange, t.period].map(esc).join('</th><th>') +
     '</th></tr>' +
     row(company, own, true) +
-    web.peers.map((p) => row(p.name, p.metrics, false, p.symbol)).join('') +
+    web.peers.map((p) => row(p.name, p.metrics, false, p.symbol, p)).join('') +
     '</table>'
   )
 }
-function peerBlock(web, own, company, lang) {
+function peerBlock(web, own, company, lang, compact = false) {
+  if (compact && web.peers.some((p) => p.metrics)) return peerTable(web, own, company, lang)
   if (!web.peers.length) return webEmpty(web, 'peers', lang)
   return (
     peerTable(web, own, company, lang) +
@@ -2170,18 +2213,46 @@ export function renderTrialReport({
     'td,th{border-top:1px solid #cfd3d9;padding:3px 0;text-align:end}td:first-child,th:first-child{text-align:start}th{font-size:8pt;color:#5a606b;font-weight:400}' +
     '.personal td{font-size:9pt}.down{color:#b3261e}.glossary,.sources,.coverage{font-size:8pt;line-height:1.6;color:#5a606b}.glossary b{display:inline-block;min-width:15mm}.coverage{border-top:1px solid #cfd3d9;margin-bottom:12px;padding-top:5px}' +
     '.sources ol{padding-inline-start:16px;margin:3px 0}.sources a{color:inherit;text-decoration:underline}sup{font-size:6pt;line-height:0;color:#5a606b}a{color:inherit}' +
-    '.mast{display:flex;justify-content:space-between;align-items:baseline;border-top:3px solid #15171c;border-bottom:1px solid #15171c;padding:4px 0 5px;font-size:8.5pt;color:#5a606b}.mast span{flex:1}.mast span:last-child{text-align:end}.mast b{font:900 15pt/1.2 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;color:#15171c}' +
-    '.headline{font-size:24pt;line-height:1.25;margin:8px 0 4px;text-wrap:balance}.deck{font-size:10.5pt;line-height:1.55;margin:0 0 7px;color:#33373f}' +
-    '.note-pair{display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);background:#f2f5fa;padding:9px 12px;margin:8px 0 10px;line-height:1.5;font-size:10pt;overflow-wrap:anywhere;break-inside:avoid}.note-pair>div{padding-inline-end:12px}.note-pair>div+div{padding-inline:14px 0;border-inline-start:1px solid #c5cfdf}.note-pair b{display:block;color:#204a83;margin-bottom:3px}.note-pair small{font-weight:400;color:#526379}' +
-    '.paper{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);border-top:1px solid #15171c;padding-top:8px}.paper main{padding-inline-end:5mm}.paper aside{border-inline-start:1px solid #cfd3d9;padding-inline-start:5mm}.paper h2,.strip h2{font:900 12.5pt/1.4 "Noto Serif KR","Noto Serif CJK KR","Batang",serif;margin:0 0 4px}' +
-    '.story+.story,.rail-block+.rail-block{border-top:1px solid #15171c;margin-top:9px;padding-top:7px}.article{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 5mm;margin-top:6px}.item{line-height:1.5}.item:first-child{grid-column:1/-1}.item:first-child b{font-size:10.8pt}.item+.item{border-top:1px solid #cfd3d9;padding-top:4px}.item p{margin:0 0 1px}' +
+    `
+    .mast{display:flex;align-items:center;gap:12px;color:#55677a;border-top:3px solid #18355b;padding-top:9px;font-size:9pt}
+    .mast span:last-child{order:-1;font-size:12pt;font-weight:700;color:#162f53;flex:1}
+    .mast b{order:-1;color:#245aa2}
+    .headline{font-family:inherit;font-size:22pt;line-height:1.3;color:#122947;letter-spacing:-.045em;margin:8px 0 4px;text-wrap:balance}
+    .deck{font-size:10.5pt;line-height:1.55;margin:0;color:#40526a}
+    .highlights,.note-pair,.paper,.strip,.change{display:grid;break-inside:avoid}
+    .highlights{grid-template-columns:repeat(3,minmax(0,1fr));margin:10px 0;border-block:1px solid #d5e0ea;padding:7px 0}
+    .highlights div{display:grid;gap:1px;padding-inline:16px;color:#405574;font-size:9.5pt;font-weight:600}
+    .highlights div+div{border-inline-start:1px solid #d5e0ea}
+    .highlights strong{font-size:20pt;line-height:1.24;color:#143964;letter-spacing:-.03em}
+    .highlights small,.note-pair small{font-size:8.5pt;color:#52647b}
+    .note-pair{grid-template-columns:minmax(0,4fr) minmax(0,6fr);background:#eef5ff;border-radius:8px;padding:12px 15px;margin:9px 0 11px;line-height:1.55;font-size:10pt}
+    .note-pair>div{padding-inline-end:14px}.note-pair>div+div{padding-inline:15px 0;border-inline-start:1px solid #bfd2ed}
+    .note-pair b{display:block;color:#185598;margin-bottom:4px}
+    .paper,.strip{grid-template-columns:minmax(0,1.17fr) minmax(0,1fr);gap:7mm}
+    .paper{margin:11px 0 0}
+    .paper h2,.strip h2,.changes h2{font-family:inherit;font-size:12.5pt;font-weight:700;color:#153963;margin:0 0 7px}
+    .rail-block+.rail-block,.changes,.strip{border-top:1px solid #d5e0ea;margin-top:9px;padding-top:8px}
+    .article{margin-top:9px;display:grid;gap:5px}.item{line-height:1.48}.item p{margin:0;display:inline}.item p+p{margin-inline-start:5px}
+    .item p+p::before{content:"· ";color:#8797ae}.item b{color:#1d3552}
+    .change{grid-template-columns:26% minmax(0,1fr);border-top:1px solid #e0e6ee;gap:10px;padding:5px 0;line-height:1.45}
+    .change p{margin:0;color:#193858}
+    .quotes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;font-size:9.5pt}
+    .quotes small{color:#1b559f;font-weight:700;margin-inline-end:3px}.was,.was small{color:#59697d}
+    .strip{grid-template-columns:minmax(0,0.85fr) minmax(0,1.15fr)}
+    .breakers{padding-inline-start:17px;line-height:1.45;margin:0}.breakers li+li{margin-top:6px}.breakers li::marker{color:#245aa2;font-weight:700}
+    .open{color:#445771;margin:7px 0 0;line-height:1.45}
+    .terms,.refs{font-size:8.5pt;color:#51657c;line-height:1.5;margin:7px 0 0}
+    .terms{border-top:1px solid #d5e0ea;padding-top:6px}.terms span,.refs span{margin-inline-end:8px}
+    .refs span{display:inline-block}.refs .date{white-space:nowrap}
+    .news{font-size:9pt;margin:3px 0}.strip .news{font-size:9.4pt;line-height:1.45;margin:3px 0}
+    .paper .trend,.strip .peers{font-size:9pt}.paper .trend th,.strip .peers th{font-size:8.5pt}.trend th,.peers th{color:#536781}.trend td:last-child,.self td{color:#144579}
+    .strip .news b a{text-decoration:none}.strip a{text-decoration-color:#aabbd1;text-underline-offset:2px}.refs a{text-decoration-color:#aabbd1}.mast ~ * sup{color:#47688b}.mast ~ * sup a{text-decoration:none}
+    @media print{body{print-color-adjust:exact;-webkit-print-color-adjust:exact}}
+    @media screen and (max-width:620px){.paper,.strip,.note-pair,.quotes,.change{grid-template-columns:1fr;gap:10px}.note-pair>div+div{border:none;padding:0}.highlights div{padding-inline:5px}.highlights strong{font-size:15pt}.headline{font-size:18pt}}
+    ` +
     '.rail-block.boxed{background:#f3f4f6;padding:6px 9px}.paper .fix{font-size:11pt;line-height:1.5;margin-top:4px}.rail-block.boxed+.rail-block{border-top:0}.paper .mine{border:0;padding:0}.paper .legend span{margin-inline-start:8px}.paper .memo{font-size:12.5pt;line-height:1.55;margin:2px 0}.paper .memo.long{font-size:11pt}.paper .op,.paper .verdict,.paper .why{display:block;width:auto;margin-top:2px}.paper .verdict{font-size:15pt}' +
-    '.strip{display:grid;grid-template-columns:minmax(0,44fr) minmax(0,56fr);border-top:1px solid #15171c;margin-top:7px;padding-top:6px}.strip>div{padding-inline-end:5mm}.strip>div+div{padding-inline:5mm 0;border-inline-start:1px solid #cfd3d9}' +
     '.finding{font-size:10.5pt;font-weight:700;line-height:1.45;margin:0}.rates{color:#5a606b;font-size:9pt;margin:1px 0}.bridge{display:block;width:100%;height:auto}.trend,.peers{font-size:8.5pt;line-height:1.4}.trend td,.trend th,.peers td,.peers th{padding:2px 0}.trend td:last-child,.peers .self td{font-weight:700}.peers td:not(:first-child){white-space:nowrap;padding-inline-start:5px}.peers th:last-child{white-space:nowrap}' +
     '.tag{display:inline-block;font-size:7.5pt;font-weight:400;line-height:1.5;padding:0 5px;border:1px solid #8b929e;border-radius:3px;color:#5a606b}.tag-supports{border-color:#1f4fd1;color:#1f4fd1}.tag-challenges{border-color:#b3261e;color:#b3261e}' +
-    '.change{margin-top:5px;break-inside:avoid}.change:first-of-type{margin-top:0}.change p{margin:0 0 2px}.quotes{display:table;width:100%;table-layout:fixed;border-spacing:0}.quotes>div{display:table-cell;width:50%;font-size:8.8pt;line-height:1.5;padding:0 5mm 0 8px;border-inline-start:2px solid #cfd3d9}.quotes .is{border-color:#15171c;padding-inline-end:0}.quotes .was{color:#5a606b}' +
-    '.breakers{margin:2px 0;padding-inline-start:16px;line-height:1.5}.breakers li{margin-top:2px}.open{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:5px;line-height:1.5}.news{margin:3px 0 0;font-size:8.8pt;line-height:1.5}.peers+.news{margin-top:5px}.terms{border-top:1px solid #15171c;margin:7px 0 0;padding-top:5px;font-size:8.8pt;line-height:1.55}.terms span{margin-inline-end:9px}' +
-    '.refs{border-top:1px solid #cfd3d9;margin:6px 0 0;padding-top:4px;font-size:8pt;line-height:1.5;color:#5a606b}.refs span{margin-inline-end:6px}.refs a{text-decoration:underline}.refs .date{white-space:nowrap}' +
     '.web{border-top:1px solid #15171c;margin-top:12px;padding-top:6px;font-size:8.8pt;line-height:1.5;break-inside:avoid}.web-columns{display:table;width:100%;table-layout:fixed}.web-columns>div{display:table-cell;vertical-align:top;width:50%}.web-columns>div+div{padding-inline-start:6mm}.web h3{font-size:10pt;margin:0 0 2px}.web-meta{font-size:8pt;color:#5a606b}' +
     // Malgun Gothic is wider than the fonts this layout was measured with.
     (n.insight ? 'html[lang=ko] body,html[lang=ja] body{letter-spacing:-.025em}' : '') +

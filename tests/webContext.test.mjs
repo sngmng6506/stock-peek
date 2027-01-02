@@ -330,6 +330,12 @@ test('keyless demo runs the whole local pipeline on fictional responses', async 
     '감가상각비'
   ])
     assert.ok(html.includes(s), s)
+  const metrics = html.match(/<div class="highlights">(.*?)<\/div><\/div>/s)[1]
+  assert.match(metrics, /매출.*?\+26.3%.*?영업이익.*?−4.5%.*?영업이익률.*?15.5%.*?−5.0%p/s)
+  assert.ok(html.indexOf('class="highlights"') < html.indexOf('class="paper"'))
+  for (const entry of [...result.webContext.news, ...result.webContext.peers]) {
+    assert.ok(html.includes(entry.url))
+  }
   const { result: plain } = await generateReport({
     options: { ...demoOptions, memo: 'PRIVATE TEST' },
     config: demoConfig,
