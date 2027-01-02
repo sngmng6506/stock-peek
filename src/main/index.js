@@ -48,7 +48,7 @@ import { BACKUP_MAX_BYTES, createBackup, parseBackup } from '../shared/backup.js
 import { renderReportHtml } from '../shared/reportHtml.js'
 import { trialConfigFromEnv } from '../shared/trialClient.js'
 import { trialReportHtml, canTrialStock } from '../shared/trialLocal.js'
-import { countPdfPages } from '../shared/trialPdf.js'
+import { renderTrialPdf } from '../shared/trialPdf.js'
 import { apiOriginFromEnv, createProClient, isCheckoutUrl } from '../shared/proClient.js'
 import { getSession, setSession, clearSession } from './proSession.js'
 import { trialState, accountState } from './trialStateStore.js'
@@ -1035,9 +1035,10 @@ app.whenReady().then(() => {
     const entry = reports.get(id)
     let data
     try {
-      data = await printReportPdf(reportHtml(entry.report))
-      if (entry.report.schemaVersion === 3 && countPdfPages(data) !== 1)
-        throw new Error('ERR_TRIAL_PAGE_LIMIT')
+      data =
+        entry.report.schemaVersion === 3
+          ? (await renderTrialPdf(entry.report, printReportPdf)).bytes
+          : await printReportPdf(reportHtml(entry.report))
     } catch (error) {
       throw codedError(error, 'ERR_REPORT_PDF')
     }

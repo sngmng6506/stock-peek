@@ -1,3 +1,4 @@
+import { renderTrialPdf } from '../src/shared/trialPdf.js'
 // Offline only: every upstream response is mocked.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -660,4 +661,46 @@ test('local comparison pairs a note with cited findings and keeps private markup
     assert.match(html, /&lt;script&gt;/)
     assert.doesNotMatch(html, /<script>|class="verdict"/)
   }
+})
+
+test('B layout survives a one-page archive reprint without changing the saved data', async () => {
+  const { result } = await generateReport({
+    options: demoOptions,
+    config: demoConfig,
+    fetchImpl: demoFetch,
+    now: demoNow
+  })
+  const report = {
+    ...result,
+    localContext: { note: { text: demoOptions.memo, date: '2026-09-15' } },
+    renderLevel: 1
+  }
+  const original = structuredClone(report)
+  const pdf = (n) =>
+    Buffer.from('%PDF-1.7\n/Type /Pages /Count ' + n + '\n' + '/Type /Page\n'.repeat(n) + '%%EOF')
+  const seen = []
+  const output = await renderTrialPdf(report, async (html, level) => {
+    seen.push(level)
+    assert.match(html, /class="highlights"/)
+    assert.match(html, /class="note-pair"/)
+    assert.match(html, /background:#e7f1ff/)
+    assert.match(html, /class="changes"/)
+    assert.match(html, /class="bridge"/)
+    assert.ok(html.includes(demoOptions.memo))
+    return pdf(seen.length === 1 ? 2 : 1)
+  })
+  assert.equal(seen[0], 1)
+  assert.ok(seen[1] > 1)
+  assert.equal(output.content, trialReportHtml(output.report))
+  assert.equal(output.report.renderLevel, seen[1])
+  assert.equal(output.pages, 1)
+  assert.deepEqual(report, original)
+  await assert.rejects(
+    renderTrialPdf(report, async () => pdf(2)),
+    /ERR_TRIAL_PAGE_LIMIT/
+  )
+  await assert.rejects(
+    renderTrialPdf(report, async () => Buffer.from('not PDF')),
+    /ERR_TRIAL_PDF/
+  )
 })

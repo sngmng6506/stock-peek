@@ -37,7 +37,15 @@ Node 22 이상이 필요하다. 배포·D1·초대 코드 없이 Worker와 같�
 호출당 상한 기본값은 0.5달러다. 상한은 호출이 끝난 뒤 확인하므로 OpenRouter에서도
 키 한도를 설정한다. 상한을 바꾸려면 `REPORT_LOCAL_MAX_CALL_USD`를 쓴다.
 
-## 리포트 구성 (2026-12-31 개편)
+## B안 출력
+
+신규 인사이트 리포트는 앱과 CLI 모두 B안으로 출력한다. 메모는 사용자가 앱에서 포함을 선택하고 저장한 메모가 있을 때만 표시한다. CLI의 `--demo`는 가상 메모를 사용한다.
+
+- 생성과 재저장 모두 `renderTrialPdf`로 검증한 A4 한 쪽만 PDF로 저장한다. 보관본은 기존 출력 단계에서 시작해 공간이 모자라면 선택 항목을 줄인다. 서버 재요청이나 추가 차감은 없다.
+- CLI에서 인쇄할 수 없거나 모든 단계가 한 쪽을 넘으면 원본 HTML을 남긴다. 일반 출력은 설치된 Chrome 또는 Edge를 사용한다.
+- 선택 사항으로 `REPORT_PDF_ENGINE=playwright`를 설정하면 기존 Python 인쇄 도구를 사용한다. Python Playwright, Chromium, pypdf 또는 pdfinfo가 필요하다. `REPORT_BROWSER`에 Chromium 실행 파일을 지정하거나 Playwright 기본 Chromium을 사용한다. 앱은 자체 Electron 인쇄 엔진을 사용한다.
+
+## 리포트 구성
 
 분석 재료는 코드가 만들고 AI는 설명과 인용할 구절을 고른다. 공시 전체에서
 최대 14개 구절에 고유 번호를 붙인다. 서버는 모델이 선택한 번호를 원문과

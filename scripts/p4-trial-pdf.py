@@ -72,7 +72,7 @@ def render_pdf(html: str, chromium: str | None = None) -> bytes:
         raise ValueError("ERR_PDF_CHROMIUM_PATH")
     try:
         with sync_playwright() as playwright:
-            options = {"headless": True}
+            options = {"headless": True, "args": ["--disable-gpu", "--disable-software-rasterizer"]}
             if chromium:
                 options["executable_path"] = chromium
             browser = playwright.chromium.launch(**options)
@@ -87,7 +87,7 @@ def render_pdf(html: str, chromium: str | None = None) -> bytes:
                 page = context.new_page()
                 page.set_content(html, wait_until="load", timeout=15_000)
                 page.emulate_media(media="print")
-                data = page.pdf(format="A4", print_background=True, prefer_css_page_size=False)
+                data = page.pdf(format="A4", print_background=True, prefer_css_page_size=True)
                 context.close()
             finally:
                 browser.close()

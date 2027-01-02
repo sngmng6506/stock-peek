@@ -1,7 +1,7 @@
 // One-command local report. Put two keys in .env, then:
 //   npm run report -- --check
-//   npm run report -- 005930 "HBM 수요가 늘어날 것이다"
-//   npm run report -- NVDA "Data center demand keeps growing" --lang en
+//   npm run report -- 005930
+//   npm run report -- NVDA --lang en
 // Runs the same service as the Worker, with an in-memory ledger. No deployment.
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -10,7 +10,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createReportEvidenceCollector } from '../server/p4/reportEvidence.js'
 import { createReportService } from '../server/p4/reportService.js'
 import {
@@ -26,8 +26,8 @@ import {
   WEB_CALLS
 } from '../server/p4/webContext.js'
 import { buildTrialBody, normalizeTrialResult } from '../src/shared/trialClient.js'
-import { renderLevels, trialReportHtml } from '../src/shared/trialLocal.js'
-import { countPdfPages } from '../src/shared/trialPdf.js'
+import { trialReportHtml } from '../src/shared/trialLocal.js'
+import { renderTrialPdf } from '../src/shared/trialPdf.js'
 import { demoConfig, demoFetch, demoNow, demoOptions } from './report-demo.mjs'
 
 const HELP = `사용법:
@@ -442,34 +442,42 @@ function findBrowser(env) {
   ].find((p) => p && existsSync(p))
 }
 
-async function printOnePage(report, browser) {
+async function printOnePage(report, browser, playwright) {
   const dir = await mkdtemp(join(tmpdir(), 'stock-peek-'))
   try {
-    let first = null
-    for (const renderLevel of renderLevels(report)) {
-      const html = join(dir, renderLevel + '.html'),
-        pdf = join(dir, renderLevel + '.pdf')
-      const content = trialReportHtml({ ...report, renderLevel })
+    return await renderTrialPdf(report, async (content, level) => {
+      const html = join(dir, level + '.html')
+      const pdf = join(dir, level + '.pdf')
       await writeFile(html, content)
-      await run(
-        browser,
-        [
-          '--headless=new',
-          '--disable-gpu',
-          '--no-first-run',
-          '--user-data-dir=' + join(dir, 'profile'),
-          '--no-pdf-header-footer',
-          '--print-to-pdf=' + pdf,
-          pathToFileURL(html).href
-        ],
-        { timeout: 60000 }
-      )
-      const bytes = await readFile(pdf)
-      const pages = countPdfPages(bytes)
-      first ||= { bytes, pages, content }
-      if (pages === 1) return { bytes, pages, content }
-    }
-    return first
+      if (playwright) {
+        const script = fileURLToPath(new URL('./p4-trial-pdf.py', import.meta.url))
+        const python = process.platform === 'win32' ? 'python' : 'python3'
+        try {
+          await run(python, [script, html, pdf, ...(browser ? ['--chromium', browser] : [])], {
+            timeout: 60000
+          })
+        } catch (error) {
+          if (/^ERR_PDF_PAGE_COUNT_(?:[2-9]|[1-9]\d+)$/.test(error.stderr?.trim()))
+            throw new Error('ERR_TRIAL_PAGE_LIMIT')
+          throw error
+        }
+      } else {
+        await run(
+          browser,
+          [
+            '--headless=new',
+            '--disable-gpu',
+            '--no-first-run',
+            '--user-data-dir=' + join(dir, 'profile'),
+            '--no-pdf-header-footer',
+            '--print-to-pdf=' + pdf,
+            pathToFileURL(html).href
+          ],
+          { timeout: 60000 }
+        )
+      }
+      return readFile(pdf)
+    })
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 5 }).catch(() => {})
   }
@@ -534,11 +542,16 @@ async function main() {
     '.private',
     options.demo ? `demo-${Date.now()}` : `report-${options.stock.symbol}-${stamp}`
   )
-  const browser = findBrowser(process.env)
+  const playwright = process.env.REPORT_PDF_ENGINE === 'playwright'
+  const browser = playwright ? process.env.REPORT_BROWSER : findBrowser(process.env)
   let printed = null
-  if (browser)
-    printed = await printOnePage(result, browser).catch(() => {
-      process.stderr.write('PDF 변환에 실패해 HTML만 저장합니다.\n')
+  if (browser || playwright)
+    printed = await printOnePage(result, browser, playwright).catch((error) => {
+      process.stderr.write(
+        error.message === 'ERR_TRIAL_PAGE_LIMIT'
+          ? 'A4 한 쪽을 초과해 원본 HTML만 저장합니다.\n'
+          : 'PDF 변환에 실패해 HTML만 저장합니다.\n'
+      )
       return null
     })
   await writeFile(base + '.html', printed?.content || trialReportHtml(result))
@@ -546,7 +559,7 @@ async function main() {
   if (printed) {
     await writeFile(base + '.pdf', printed.bytes)
     out(`저장: ${base}.pdf (${printed.pages ?? '?'}쪽)`)
-  } else if (!browser) out('Edge나 Chrome을 찾지 못해 PDF는 만들지 않았습니다.')
+  } else if (!browser && !playwright) out('Edge나 Chrome을 찾지 못해 PDF는 만들지 않았습니다.')
   if (result.coverage.status === 'partial')
     out('일부 자료를 불러오지 못했습니다: ' + result.coverage.issues.join(', '))
   if (result.webContext?.issues.length)

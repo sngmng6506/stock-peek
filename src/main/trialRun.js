@@ -2,8 +2,8 @@
 import { versionDay } from '../shared/viewNotes.js'
 import { createHash } from 'node:crypto'
 import { errorCodeOf } from '../shared/errors.js'
-import { buildTrialJobs, renderLevels, trialReportHtml } from '../shared/trialLocal.js'
-import { countPdfPages } from '../shared/trialPdf.js'
+import { buildTrialJobs } from '../shared/trialLocal.js'
+import { renderTrialPdf } from '../shared/trialPdf.js'
 import { requestTrial } from '../shared/trialClient.js'
 
 export function createTrialRunner({
@@ -35,18 +35,6 @@ export function createTrialRunner({
     progress = { ...progress, unread: false }
     publish()
     return status()
-  }
-  async function onePage(report) {
-    // Never shrink fonts or discard the verdict/evidence/conclusion. If even
-    // optional history and the third checkpoint cannot be removed safely, fail.
-    for (const level of renderLevels(report)) {
-      const candidate = { ...report, renderLevel: level }
-      const pdf = await printPdf(trialReportHtml(candidate))
-      const count = countPdfPages(pdf)
-      if (count === 1) return candidate
-      if (count == null) throw new Error('ERR_TRIAL_PDF')
-    }
-    throw new Error('ERR_TRIAL_PAGE_LIMIT')
   }
   async function run(input, locale) {
     if (progress.running) throw new Error('ERR_TRIAL_BUSY')
@@ -120,7 +108,10 @@ export function createTrialRunner({
           continue
         }
         set('rendering')
-        const report = await onePage({ ...result, requestId, localContext: job.localContext })
+        const { report } = await renderTrialPdf(
+          { ...result, requestId, localContext: job.localContext },
+          printPdf
+        )
         reports.add(report)
         state.finish(key, requestId, result.asOf, result.coverage.status === 'ok')
         set(result.coverage.status === 'partial' ? 'partial' : 'generated')
